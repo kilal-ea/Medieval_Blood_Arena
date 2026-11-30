@@ -3,6 +3,8 @@ import { RAPIER } from '../physics/RapierLoader';
 import {
   applyLinearVelocityAssist,
   applyOrientationPDTorque,
+  computeGravityFeedforwardTorque,
+  JointCommandBuffer,
 } from '../physics/JointControllers';
 import {
   ALL_FIGHTERS_MASK,
@@ -13,7 +15,9 @@ import {
 } from '../physics/PhysicsWorld';
 import { CONTROL_TUNING } from '../controls/ControlTuning';
 import type { BodyPartId, FighterHudState } from '../core/types';
-import { ANATOMY_SPECS, BODY_PART_ORDER } from './AnatomySpec';
+import { ANATOMY_SPECS, BODY_PART_ORDER, JOINT_LIMIT_SPECS } from './AnatomySpec';
+import { BodyState } from './BodyState';
+import { FighterDiagnostics } from '../debug/Diagnostics';
 import { createSegmentMesh, type FighterAppearance } from './HumanoidMeshes';
 import {
   ArmHandController,
@@ -36,13 +40,18 @@ export interface FighterControlIntent {
   moveZ: number; // -1..1
   facingYaw: number;
   jumpPressed: boolean;
+  dodgePressed?: boolean;
   arm: ArmControlInput;
 }
 
 const _quat = new THREE.Quaternion();
-const _torsoTarget = new THREE.Quaternion();
 const _pelvisTarget = new THREE.Quaternion();
+const _abdomenTarget = new THREE.Quaternion();
+const _chestTarget = new THREE.Quaternion();
+const _neckTarget = new THREE.Quaternion();
 const _headTarget = new THREE.Quaternion();
+const _relTargetQuat = new THREE.Quaternion();
+const _invTargetQuat = new THREE.Quaternion();
 const _thighLQuat = new THREE.Quaternion();
 const _shinLQuat = new THREE.Quaternion();
 const _thighRQuat = new THREE.Quaternion();
@@ -58,6 +67,12 @@ const _anchorA = new THREE.Vector3();
 const _anchorB = new THREE.Vector3();
 const _qA = new THREE.Quaternion();
 const _qB = new THREE.Quaternion();
+const _kneeQuat = new THREE.Quaternion();
+const _rightAxis = new THREE.Vector3(1, 0, 0);
+const _lumbarAnchor = new THREE.Vector3();
+const _thoracicAnchor = new THREE.Vector3();
+const _ffLumbar = new THREE.Vector3();
+const _ffThoracic = new THREE.Vector3();
 
 function wrapAngleRad(angle: number): number {
   let a = angle;
@@ -81,6 +96,9 @@ export class ActiveRagdoll {
   public readonly meshes = {} as Record<BodyPartId, THREE.Group>;
   public readonly joints: RAPIER.ImpulseJoint[] = [];
   public readonly armController: ArmHandController;
+  public readonly bodyState = new BodyState();
+  public readonly jointCommands = new JointCommandBuffer(BODY_PART_ORDER);
+  public readonly diagnostics = new FighterDiagnostics();
 
   public health = 100;
   public maxHealth = 100;
@@ -97,6 +115,8 @@ export class ActiveRagdoll {
   private walkPhase = 0;
   private strideBlend = 0;
   private jumpCooldown = 0;
+  private dodgeCooldown = 0;
+  private dodgeTimer = 0;
   private hitFlashTimer = 0;
   private currentFootFrictionL: number = RAGDOLL_TUNING.footFrictionIdle;
   private currentFootFrictionR: number = RAGDOLL_TUNING.footFrictionIdle;
@@ -105,6 +125,7 @@ export class ActiveRagdoll {
   private stanceAnchorX: number | null = null;
   private stanceAnchorZ: number | null = null;
   private smoothedYaw = 0;
+  private smoothedChestYawLead = 0;
   private currVelX = 0;
   private currVelZ = 0;
   private smoothedMoveMag = 0;
@@ -158,17 +179,39 @@ export class ActiveRagdoll {
       footR: [0, -0.14, 0],
     };
 
+    const armSpawnQuats: Partial<Record<BodyPartId, THREE.Quaternion>> = {};
+    {
+      const qUpperR = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.32, 0, 0.22));
+      const qForeR = qUpperR.clone().multiply(new THREE.Quaternion().setFromAxisAngle(_rightAxis, 1.15));
+      const qHandR = qForeR.clone().multiply(new THREE.Quaternion().setFromAxisAngle(_up, Math.PI * 0.5));
+      armSpawnQuats.upperArmR = qUpperR;
+      armSpawnQuats.forearmR = qForeR;
+      armSpawnQuats.handR = qHandR;
+
+      const qUpperL = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.35, 0, -0.2));
+      const qForeL = qUpperL.clone().multiply(new THREE.Quaternion().setFromAxisAngle(_rightAxis, 1.18));
+      const qHandL = qForeL.clone().multiply(new THREE.Quaternion().setFromAxisAngle(_up, -Math.PI * 0.5));
+      armSpawnQuats.upperArmL = qUpperL;
+      armSpawnQuats.forearmL = qForeL;
+      armSpawnQuats.handL = qHandL;
+    }
+
     let fingersL: THREE.Group | undefined;
     let fingersR: THREE.Group | undefined;
+    let thumbL: THREE.Mesh | undefined;
+    let thumbR: THREE.Mesh | undefined;
 
     // 1. Create all 17 rigid bodies, colliders, and Three.js composite meshes in an exact combat-ready stance
     for (const partId of BODY_PART_ORDER) {
       const spec = ANATOMY_SPECS[partId];
       const poseAng = legPoseAngles[partId];
+      const armPoseQ = armSpawnQuats[partId];
       if (poseAng) {
         spawnEuler.set(poseAng[0], poseAng[1], poseAng[2]);
         spawnLocalQuat.setFromEuler(spawnEuler);
         spawnWorldQuat.copy(yawQuat).multiply(spawnLocalQuat);
+      } else if (armPoseQ) {
+        spawnWorldQuat.copy(yawQuat).multiply(armPoseQ);
       } else {
         spawnWorldQuat.copy(yawQuat);
       }
@@ -236,6 +279,8 @@ export class ActiveRagdoll {
         bodyPart: partId,
         armorRating: spec.armorRating,
         damageMultiplier: spec.damageMultiplier,
+        material: spec.armorRating > 0.4 ? 'armor' : 'flesh',
+        penetrable: true,
       });
 
       const segVisual = createSegmentMesh(partId, options.appearance);
@@ -244,8 +289,14 @@ export class ActiveRagdoll {
       scene.add(segVisual.group);
       this.flashMaterials.push(...segVisual.flashMaterials);
 
-      if (partId === 'handL') fingersL = segVisual.fingersPivot;
-      if (partId === 'handR') fingersR = segVisual.fingersPivot;
+      if (partId === 'handL') {
+        fingersL = segVisual.fingersPivot;
+        thumbL = segVisual.thumbMesh;
+      }
+      if (partId === 'handR') {
+        fingersR = segVisual.fingersPivot;
+        thumbR = segVisual.thumbMesh;
+      }
 
       this.bodies[partId] = body;
       this.colliders[partId] = collider;
@@ -286,7 +337,7 @@ export class ActiveRagdoll {
     this.armController = new ArmHandController(
       this.id,
       this.collisionBit,
-      extractArmSegments(this.bodies, fingersL, fingersR),
+      extractArmSegments(this.bodies, fingersL, fingersR, thumbL, thumbR),
     );
   }
 
@@ -453,19 +504,33 @@ export class ActiveRagdoll {
 
   public updatePhysics(dt: number, intent: FighterControlIntent): void {
     if (this.isDead) return;
+    const stepStartUs = performance.now() * 1000;
+    this.diagnostics.advanceStep(dt);
+    this.jointCommands.clear();
+
+    const bsStartUs = performance.now() * 1000;
+    this.bodyState.update(this.physics, this.bodies, this.colliders);
+    const bodyStateUs = performance.now() * 1000 - bsStartUs;
 
     if (this.jumpCooldown > 0) this.jumpCooldown = Math.max(0, this.jumpCooldown - dt);
+    if (this.dodgeCooldown > 0) this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
+    if (this.dodgeTimer > 0) this.dodgeTimer = Math.max(0, this.dodgeTimer - dt);
     if (this.staggerTimer > 0) this.staggerTimer = Math.max(0, this.staggerTimer - dt);
 
-    // Stamina drain & regeneration
+    // Stamina drain & regeneration (emergent from exertion speed, shield guard, and thrust/punch reach)
+    const swingEffort =
+      Math.max(0, (intent.arm.swingSpeed ?? 0) - 0.55) * 6.5 +
+      Math.max(0, (intent.arm.leftSwingSpeed ?? 0) - 0.55) * 5.0;
     const staminaDrain =
-      (intent.arm.attackHeld ? 9 : 0) +
-      (intent.arm.defendHeld ? 4 : 0) +
-      (intent.arm.thrustActive ? 14 : 0);
+      swingEffort +
+      (intent.arm.attackHeld ? 7 : 0) +
+      (intent.arm.defendHeld ? 3.5 : 0) +
+      (intent.arm.thrustActive ? 11 : 0) +
+      (intent.arm.leftThrustActive || intent.arm.leftPunchActive ? 9 : 0);
     if (staminaDrain > 0) {
       this.stamina = Math.max(0, this.stamina - staminaDrain * dt);
     } else {
-      this.stamina = Math.min(this.maxStamina, this.stamina + 18 * dt);
+      this.stamina = Math.min(this.maxStamina, this.stamina + 20 * dt);
     }
     const staminaRatio = this.stamina / this.maxStamina;
 
@@ -475,7 +540,7 @@ export class ActiveRagdoll {
     const footLP = this.bodies.footL.translation();
     const footRP = this.bodies.footR.translation();
     const footMinY = Math.min(footLP.y, footRP.y);
-    const grounded = footMinY < 0.18 && pp.y < 1.08;
+    const grounded = (footMinY < 0.18 || this.bodyState.grounded) && pp.y < 1.08;
 
     const chestRot = this.bodies.chest.rotation();
     _quat.set(chestRot.x, chestRot.y, chestRot.z, chestRot.w);
@@ -551,6 +616,7 @@ export class ActiveRagdoll {
     const localFwd = normMoveX * _forward.x + normMoveZ * _forward.z;
     const localRight = normMoveX * _right.x + normMoveZ * _right.z;
 
+    const balStartUs = performance.now() * 1000;
     this.updateBalanceController(
       dt,
       intent,
@@ -562,8 +628,10 @@ export class ActiveRagdoll {
       localRight,
       moveMag,
     );
+    const balanceUs = performance.now() * 1000 - balStartUs;
 
     // 3. Phase-Aware Stance/Swing Gait & Ground Stance Controller
+    const gaitStartUs = performance.now() * 1000;
     if (!this.isKnockedDown) {
       this.updateLocomotionController(
         dt,
@@ -585,9 +653,23 @@ export class ActiveRagdoll {
         localRight,
       );
     }
+    const gaitUs = performance.now() * 1000 - gaitStartUs;
 
     // 4. Independent Arm & Hand Controller (2-bone IK + chest-local filtered wrist/weapon control)
-    this.armController.update(dt, intent.arm, muscleScale, staminaRatio);
+    const armStartUs = performance.now() * 1000;
+    this.armController.update(dt, intent.arm, muscleScale, staminaRatio, {
+      walkPhase: this.walkPhase,
+      strideBlend: this.strideBlend,
+      moveSpeedRatio: this.smoothedMoveMag,
+    });
+    const armIkUs = performance.now() * 1000 - armStartUs;
+
+    const flushStartUs = performance.now() * 1000;
+    this.jointCommands.flush(dt);
+    const jointFlushUs = performance.now() * 1000 - flushStartUs;
+
+    const totalUs = performance.now() * 1000 - stepStartUs;
+    this.diagnostics.recordStepTimings(bodyStateUs, balanceUs, gaitUs, armIkUs, jointFlushUs, totalUs);
   }
 
   private updateBalanceController(
@@ -607,45 +689,93 @@ export class ActiveRagdoll {
     const rotScale =
       muscleScale * (isTurning ? rot.bodyRotationDamping : 1.0) * (this.strideBlend > 0.1 ? loco.balanceAssistGain : 1.0);
 
-    // Natural athletic forward lean & coiled guard angle in combat stance, transitioning smoothly into gait/strikes
+    // Natural athletic forward lean & coiled guard angle in combat stance, plus weapon-reactive torso posture
     const idleWeight = 1 - Math.min(1, this.strideBlend);
-    const combatPitch = intent.arm.attackHeld
-      ? -0.095
-      : intent.arm.defendHeld
-        ? 0.02
-        : -0.075 * idleWeight;
-    const movePitch = this.smoothedMoveMag > 0.04 ? -localFwd * 0.052 * this.smoothedMoveMag : 0;
+    const sx = THREE.MathUtils.clamp(intent.arm.swingX, -1, 1);
+    const sy = THREE.MathUtils.clamp(intent.arm.swingY, -1, 1);
+    const lx =
+      !this.armController.leftWeapon && (intent.arm.leftManipActive || intent.arm.dualHandActive)
+        ? THREE.MathUtils.clamp(intent.arm.leftSwingX ?? 0, -1, 1)
+        : 0;
+    const coilX = THREE.MathUtils.clamp(sx + lx, -1.2, 1.2);
+    const overheadComp = THREE.MathUtils.smoothstep(sy, 0.32, 1.0);
+    const lowComp = THREE.MathUtils.smoothstep(-sy, 0.3, 1.0);
+    const behindCompR = THREE.MathUtils.smoothstep(coilX, 0.35, 1.0);
+    const behindCompL = THREE.MathUtils.smoothstep(-coilX, 0.35, 1.0);
+    const weaponMass = this.armController.rightWeapon?.spec.mass ?? 0;
+    const massComp = 1 + Math.min(0.28, weaponMass * 0.1);
+
+    const isLeftStrike = Boolean(intent.arm.leftThrustActive || intent.arm.leftPunchActive);
+    const isRightStrike = Boolean(intent.arm.thrustActive);
+    const strikeFwdLean = isRightStrike || isLeftStrike ? -0.04 : 0;
+    const strikeCounterYaw =
+      isRightStrike && !isLeftStrike ? 0.11 : isLeftStrike && !isRightStrike ? -0.11 : 0;
+    const stoppingBrakingPitch =
+      this.gaitState === 'stopping' ? 0.048 * this.smoothedMoveMag : 0;
+
+    const weaponPitchComp = intent.arm.thrustActive
+      ? -0.085 * massComp
+      : (overheadComp * 0.115 - lowComp * 0.05) * massComp;
+    const combatPitch =
+      (intent.arm.attackHeld
+        ? -0.095
+        : intent.arm.defendHeld
+          ? 0.02
+          : -0.075 * idleWeight) +
+      weaponPitchComp +
+      strikeFwdLean;
+    const movePitch =
+      (this.smoothedMoveMag > 0.04 ? -localFwd * 0.052 * this.smoothedMoveMag : 0) +
+      stoppingBrakingPitch;
     const turnBankRoll = isTurning ? THREE.MathUtils.clamp(-turnRate * 0.008 * (0.3 + this.smoothedMoveMag), -0.05, 0.05) : 0;
+    const weaponCounterRoll = sx * 0.024 * massComp;
     const moveRoll =
-      (this.smoothedMoveMag > 0.04 ? -localRight * 0.04 * this.smoothedMoveMag : 0) + turnBankRoll;
+      (this.smoothedMoveMag > 0.04 ? -localRight * 0.04 * this.smoothedMoveMag : 0) +
+      turnBankRoll +
+      weaponCounterRoll;
+
+    // Subtle pelvic lateral weight-transfer obliquity while walking (chest counterbalances naturally)
+    const pelvisWalkRoll =
+      this.strideBlend > 0.04
+        ? Math.cos(this.walkPhase) * 0.018 * this.strideBlend * Math.max(0.35, Math.abs(localFwd))
+        : 0;
 
     // Natural counter-rotation: upper torso gently counters hip swing while walking
     const gaitCounterYaw =
-      this.strideBlend > 0.05 ? Math.sin(this.walkPhase) * 0.065 * this.strideBlend * Math.abs(localFwd) : 0;
+      this.strideBlend > 0.05 ? Math.sin(this.walkPhase) * 0.068 * this.strideBlend * Math.abs(localFwd) : 0;
 
-    // Subtle upper-body follow-through toward active weapon sweep/position
-    const weaponFollowYaw =
-      intent.arm.attackHeld || intent.arm.weaponManipActive
-        ? THREE.MathUtils.clamp(-intent.arm.swingX * rot.torsoWeaponFollowRad, -0.22, 0.22)
-        : 0;
+    // Continuous upper-body coil & follow-through across front, cross-body, lateral, and behind-back zones
+    const weaponFollowYaw = THREE.MathUtils.clamp(
+      -coilX * rot.torsoWeaponFollowRad - behindCompR * 0.11 + behindCompL * 0.11 + strikeCounterYaw,
+      -0.34,
+      0.34,
+    );
 
     // Slight oblique combat angle: left shoulder leads slightly while right sword shoulder coils ready
-    const idleChestTurn = -0.09 * idleWeight * (intent.arm.defendHeld ? 0.55 : 1);
+    const dualBalanceScale =
+      !this.armController.leftWeapon && (intent.arm.leftManipActive || intent.arm.dualHandActive)
+        ? Math.max(0.1, 1 - Math.abs(lx) * 0.9)
+        : 1;
+    const idleChestTurn = -0.075 * idleWeight * (intent.arm.defendHeld ? 0.55 : 1) * dualBalanceScale;
 
-    // Subtle pelvis alignment toward strafe/diagonal movement without over-twisting spine
-    let pelvisYaw = activeYaw;
-    if (moveMag > 0.12 && Math.abs(localRight) > 0.12 && !intent.arm.defendHeld) {
-      const strafeOffset = Math.atan2(-localRight, Math.max(0.35, Math.abs(localFwd)));
-      const clampedTwist = THREE.MathUtils.clamp(
-        strafeOffset * rot.walkTurnBlend,
-        -rot.maxSpineTwistRad * 0.58,
-        rot.maxSpineTwistRad * 0.58,
-      );
-      pelvisYaw = wrapAngleRad(activeYaw + clampedTwist);
-    }
+    const pelvisYaw = activeYaw;
+    const strafeChestBias =
+      moveMag > 0.12 && Math.abs(localRight) > 0.12 && !intent.arm.defendHeld
+        ? THREE.MathUtils.clamp(
+            Math.atan2(-localRight, Math.max(0.35, Math.abs(localFwd))) * rot.walkTurnBlend,
+            -0.12,
+            0.12,
+          )
+        : 0;
 
+    const targetYawLead = rawYawErr * 0.14;
+    this.smoothedChestYawLead = THREE.MathUtils.lerp(
+      this.smoothedChestYawLead,
+      targetYawLead,
+      1 - Math.exp(-12 * dt),
+    );
     const chestYawOffset = THREE.MathUtils.clamp(
-      rawYawErr * 0.14 + weaponFollowYaw + gaitCounterYaw + idleChestTurn,
+      this.smoothedChestYawLead + weaponFollowYaw + gaitCounterYaw + idleChestTurn + strafeChestBias,
       -rot.maxSpineTwistRad,
       rot.maxSpineTwistRad,
     );
@@ -655,65 +785,164 @@ export class ActiveRagdoll {
       activeYaw + THREE.MathUtils.clamp(rawYawErr * rot.headLeadFactor, -0.34, 0.34),
     );
 
-    _euler.set(0, pelvisYaw, moveRoll * 0.35);
+    _euler.set((combatPitch + movePitch) * 0.15, pelvisYaw, moveRoll * 0.25 + pelvisWalkRoll);
     _pelvisTarget.setFromEuler(_euler);
-    applyOrientationPDTorque(
-      this.bodies.pelvis,
-      _pelvisTarget,
-      ANATOMY_SPECS.pelvis.kp,
-      ANATOMY_SPECS.pelvis.kd,
-      ANATOMY_SPECS.pelvis.maxTorque,
-      dt,
-      rotScale,
-    );
 
-    _euler.set((combatPitch + movePitch) * 0.5, abdomenYaw, moveRoll * 0.55);
-    _torsoTarget.setFromEuler(_euler);
-    applyOrientationPDTorque(
-      this.bodies.abdomen,
-      _torsoTarget,
-      ANATOMY_SPECS.abdomen.kp,
-      ANATOMY_SPECS.abdomen.kd,
-      ANATOMY_SPECS.abdomen.maxTorque,
-      dt,
-      rotScale,
-    );
+    _euler.set((combatPitch + movePitch) * 0.55, abdomenYaw, moveRoll * 0.5 + pelvisWalkRoll * 0.35);
+    _abdomenTarget.setFromEuler(_euler);
 
     _euler.set(combatPitch + movePitch, chestYaw, moveRoll);
-    _torsoTarget.setFromEuler(_euler);
-    applyOrientationPDTorque(
-      this.bodies.chest,
-      _torsoTarget,
-      ANATOMY_SPECS.chest.kp,
-      ANATOMY_SPECS.chest.kd,
-      ANATOMY_SPECS.chest.maxTorque,
-      dt,
-      rotScale,
-    );
+    _chestTarget.setFromEuler(_euler);
 
     _euler.set(0, wrapAngleRad(activeYaw + (headYaw - activeYaw) * 0.5), 0);
-    _headTarget.setFromEuler(_euler);
-    applyOrientationPDTorque(
-      this.bodies.neck,
-      _headTarget,
-      ANATOMY_SPECS.neck.kp,
-      ANATOMY_SPECS.neck.kd,
-      ANATOMY_SPECS.neck.maxTorque,
-      dt,
-      muscleScale,
-    );
+    _neckTarget.setFromEuler(_euler);
 
     _euler.set(intent.arm.aimPitch * 0.25, headYaw, 0);
     _headTarget.setFromEuler(_euler);
-    applyOrientationPDTorque(
-      this.bodies.head,
-      _headTarget,
-      ANATOMY_SPECS.head.kp,
-      ANATOMY_SPECS.head.kd,
-      ANATOMY_SPECS.head.maxTorque,
-      dt,
-      muscleScale,
-    );
+
+    if (CONTROL_TUNING.features.jointSpacePD) {
+      const pelvisStaggerScale = this.staggerTimer > 0 ? 0.58 : 1.0;
+      this.jointCommands.setWorldPD(
+        'pelvis',
+        this.bodies.pelvis,
+        _pelvisTarget,
+        165 * pelvisStaggerScale,
+        7.6 * pelvisStaggerScale,
+        122 * pelvisStaggerScale,
+        rotScale,
+        0,
+      );
+
+      // Spine gravity feedforward (erector spinae countering upper-body weight around lumbar & thoracic joints)
+      const pRot = this.bodies.pelvis.rotation();
+      const pPos = this.bodies.pelvis.translation();
+      _qA.set(pRot.x, pRot.y, pRot.z, pRot.w);
+      _lumbarAnchor.set(0, 0.09, 0).applyQuaternion(_qA);
+      _lumbarAnchor.x += pPos.x;
+      _lumbarAnchor.y += pPos.y;
+      _lumbarAnchor.z += pPos.z;
+      computeGravityFeedforwardTorque(_lumbarAnchor, this.bodies.chest, 30 * muscleScale, 9.81, _ffLumbar);
+
+      const aRot = this.bodies.abdomen.rotation();
+      const aPos = this.bodies.abdomen.translation();
+      _qB.set(aRot.x, aRot.y, aRot.z, aRot.w);
+      _thoracicAnchor.set(0, 0.105, 0).applyQuaternion(_qB);
+      _thoracicAnchor.x += aPos.x;
+      _thoracicAnchor.y += aPos.y;
+      _thoracicAnchor.z += aPos.z;
+      computeGravityFeedforwardTorque(_thoracicAnchor, this.bodies.chest, 26 * muscleScale, 9.81, _ffThoracic);
+
+      _invTargetQuat.copy(_pelvisTarget).invert();
+      _relTargetQuat.copy(_invTargetQuat).multiply(_abdomenTarget).normalize();
+      this.jointCommands.setRelativePD(
+        'abdomen',
+        this.bodies.pelvis,
+        this.bodies.abdomen,
+        _relTargetQuat,
+        162,
+        4.2,
+        162,
+        rotScale,
+        JOINT_LIMIT_SPECS.abdomen,
+        0.08,
+        _ffLumbar,
+      );
+
+      _invTargetQuat.copy(_abdomenTarget).invert();
+      _relTargetQuat.copy(_invTargetQuat).multiply(_chestTarget).normalize();
+      this.jointCommands.setRelativePD(
+        'chest',
+        this.bodies.abdomen,
+        this.bodies.chest,
+        _relTargetQuat,
+        192,
+        4.8,
+        185,
+        rotScale,
+        JOINT_LIMIT_SPECS.chest,
+        0.08,
+        _ffThoracic,
+      );
+
+      _invTargetQuat.copy(_chestTarget).invert();
+      _relTargetQuat.copy(_invTargetQuat).multiply(_neckTarget).normalize();
+      this.jointCommands.setRelativePD(
+        'neck',
+        this.bodies.chest,
+        this.bodies.neck,
+        _relTargetQuat,
+        5.5,
+        0.16,
+        14,
+        muscleScale,
+        JOINT_LIMIT_SPECS.neck,
+      );
+
+      // Head muscles react against chest rather than tiny 1.5kg neck spacer
+      _invTargetQuat.copy(_chestTarget).invert();
+      _relTargetQuat.copy(_invTargetQuat).multiply(_headTarget).normalize();
+      this.jointCommands.setRelativePD(
+        'head',
+        this.bodies.chest,
+        this.bodies.head,
+        _relTargetQuat,
+        28,
+        1.1,
+        32,
+        muscleScale,
+        JOINT_LIMIT_SPECS.head,
+      );
+    } else {
+      applyOrientationPDTorque(
+        this.bodies.pelvis,
+        _pelvisTarget,
+        ANATOMY_SPECS.pelvis.kp,
+        ANATOMY_SPECS.pelvis.kd,
+        ANATOMY_SPECS.pelvis.maxTorque,
+        dt,
+        rotScale,
+      );
+
+      applyOrientationPDTorque(
+        this.bodies.abdomen,
+        _abdomenTarget,
+        ANATOMY_SPECS.abdomen.kp,
+        ANATOMY_SPECS.abdomen.kd,
+        ANATOMY_SPECS.abdomen.maxTorque,
+        dt,
+        rotScale,
+      );
+
+      applyOrientationPDTorque(
+        this.bodies.chest,
+        _chestTarget,
+        ANATOMY_SPECS.chest.kp,
+        ANATOMY_SPECS.chest.kd,
+        ANATOMY_SPECS.chest.maxTorque,
+        dt,
+        rotScale,
+      );
+
+      applyOrientationPDTorque(
+        this.bodies.neck,
+        _neckTarget,
+        ANATOMY_SPECS.neck.kp,
+        ANATOMY_SPECS.neck.kd,
+        ANATOMY_SPECS.neck.maxTorque,
+        dt,
+        muscleScale,
+      );
+
+      applyOrientationPDTorque(
+        this.bodies.head,
+        _headTarget,
+        ANATOMY_SPECS.head.kp,
+        ANATOMY_SPECS.head.kd,
+        ANATOMY_SPECS.head.maxTorque,
+        dt,
+        muscleScale,
+      );
+    }
   }
 
   private updateLocomotionController(
@@ -878,13 +1107,26 @@ export class ActiveRagdoll {
     // Use Min combine rule while moving or decelerating so floor friction (0.95) never overrides swing/stance tuning.
     if (this.staggerTimer > 0) {
       this.setFootFriction(loco.footFrictionStagger, true);
+    } else if (this.dodgeTimer > 0) {
+      this.setFootFriction(loco.footFrictionDodge, true);
     } else if (isMoving || horizSpeed > 0.18) {
-      const fricL = THREE.MathUtils.lerp(loco.footFrictionStance, loco.footFrictionSwing, swingWeightL);
-      const fricR = THREE.MathUtils.lerp(loco.footFrictionStance, loco.footFrictionSwing, swingWeightR);
+      const slipL = THREE.MathUtils.smoothstep(swingWeightL, 0.01, 0.32);
+      const slipR = THREE.MathUtils.smoothstep(swingWeightR, 0.01, 0.32);
+      const targetFricL = THREE.MathUtils.lerp(loco.footFrictionStance, loco.footFrictionSwing, slipL);
+      const targetFricR = THREE.MathUtils.lerp(loco.footFrictionStance, loco.footFrictionSwing, slipR);
+      const maxRise = 9.0 * dt;
+      const fricL = targetFricL > this.currentFootFrictionL
+        ? Math.min(targetFricL, this.currentFootFrictionL + maxRise)
+        : targetFricL;
+      const fricR = targetFricR > this.currentFootFrictionR
+        ? Math.min(targetFricR, this.currentFootFrictionR + maxRise)
+        : targetFricR;
       this.setFootFrictionPerFoot(fricL, true, fricR, true);
     } else if (isTurningInPlace) {
-      const fricL = THREE.MathUtils.lerp(loco.footFrictionTurn, loco.footFrictionSwing, swingWeightL);
-      const fricR = THREE.MathUtils.lerp(loco.footFrictionTurn, loco.footFrictionSwing, swingWeightR);
+      const slipL = THREE.MathUtils.smoothstep(swingWeightL, 0.04, 0.62);
+      const slipR = THREE.MathUtils.smoothstep(swingWeightR, 0.04, 0.62);
+      const fricL = THREE.MathUtils.lerp(loco.footFrictionTurn, loco.footFrictionSwing, slipL);
+      const fricR = THREE.MathUtils.lerp(loco.footFrictionTurn, loco.footFrictionSwing, slipR);
       this.setFootFrictionPerFoot(fricL, true, fricR, true);
     } else {
       this.setFootFriction(loco.footFrictionIdle, false);
@@ -896,7 +1138,7 @@ export class ActiveRagdoll {
     if (grounded || footGroundedL || footGroundedR) {
       const stepBounce =
         isMoving && this.strideBlend > 0.08
-          ? -Math.abs(Math.sin(this.walkPhase)) * 0.015 * this.strideBlend
+          ? -Math.abs(Math.sin(this.walkPhase)) * 0.008 * this.strideBlend
           : 0;
       const targetPelvisY =
         THREE.MathUtils.lerp(loco.idlePelvisHeight, loco.walkPelvisHeight, this.smoothedMoveMag) +
@@ -922,7 +1164,7 @@ export class ActiveRagdoll {
         null,
         targetVz,
         pelvisHorizRate,
-        (grounded ? 740 : 120) * muscleScale,
+        (grounded ? 600 : 120) * muscleScale,
         dt,
       );
 
@@ -933,7 +1175,7 @@ export class ActiveRagdoll {
           null,
           targetVz,
           loco.torsoFollowRate,
-          410 * muscleScale,
+          500 * muscleScale,
           dt,
         );
         applyLinearVelocityAssist(
@@ -941,15 +1183,24 @@ export class ActiveRagdoll {
           targetVx,
           null,
           targetVz,
+          loco.pelvisFollowRate,
+          920 * muscleScale,
+          dt,
+        );
+        applyLinearVelocityAssist(
+          this.bodies.head,
+          targetVx,
+          null,
+          targetVz,
           loco.torsoFollowRate,
-          620 * muscleScale,
+          140 * muscleScale,
           dt,
         );
         if (isMoving) {
-          const rateL = loco.swingLegFollowRate * (0.78 + 0.32 * swingWeightL);
-          const rateR = loco.swingLegFollowRate * (0.78 + 0.32 * swingWeightR);
-          const swingBoostL = 1 + 0.04 * swingWeightL;
-          const swingBoostR = 1 + 0.04 * swingWeightR;
+          const rateL = loco.swingLegFollowRate * (0.78 + 0.25 * swingWeightL);
+          const rateR = loco.swingLegFollowRate * (0.78 + 0.25 * swingWeightR);
+          const swingBoostL = 1 + 0.015 * swingWeightL;
+          const swingBoostR = 1 + 0.015 * swingWeightR;
 
           applyLinearVelocityAssist(this.bodies.thighL, targetVx, null, targetVz, rateL, 260 * muscleScale, dt);
           applyLinearVelocityAssist(this.bodies.thighR, targetVx, null, targetVz, rateR, 260 * muscleScale, dt);
@@ -996,6 +1247,39 @@ export class ActiveRagdoll {
       this.currVelZ = pelvisVel.z;
     }
 
+    // Physical Dodge step / dash impulse (strictly force-driven, zero teleporting)
+    if (
+      intent.dodgePressed &&
+      grounded &&
+      this.dodgeCooldown <= 0 &&
+      this.stamina >= loco.dodgeStaminaCost
+    ) {
+      this.stamina -= loco.dodgeStaminaCost;
+      this.dodgeCooldown = loco.dodgeCooldown;
+      this.dodgeTimer = loco.dodgeFrictionWindow;
+      this.stanceAnchorX = null;
+      this.stanceAnchorZ = null;
+
+      const dX = moveMag > 0.1 ? moveX : -_forward.x;
+      const dZ = moveMag > 0.1 ? moveZ : -_forward.z;
+      const dLen = Math.hypot(dX, dZ) || 1;
+      const ux = dX / dLen;
+      const uz = dZ / dLen;
+
+      this.currVelX = ux * 4.8;
+      this.currVelZ = uz * 4.8;
+      this.setFootFriction(loco.footFrictionDodge, true);
+
+      const pImp = loco.dodgeImpulse * muscleScale;
+      const cImp = loco.dodgeChestImpulse * muscleScale;
+      const hop = loco.dodgeHopImpulse * muscleScale;
+      this.bodies.pelvis.applyImpulse({ x: ux * pImp, y: hop, z: uz * pImp }, true);
+      this.bodies.abdomen.applyImpulse({ x: ux * (cImp * 0.65), y: hop * 0.4, z: uz * (cImp * 0.65) }, true);
+      this.bodies.chest.applyImpulse({ x: ux * cImp, y: hop * 0.5, z: uz * cImp }, true);
+      this.bodies.thighL.applyImpulse({ x: ux * 11, y: 2.5, z: uz * 11 }, true);
+      this.bodies.thighR.applyImpulse({ x: ux * 11, y: 2.5, z: uz * 11 }, true);
+    }
+
     // Jump / Lunge impulse
     if (intent.jumpPressed && grounded && this.jumpCooldown <= 0 && this.stamina >= 12) {
       this.stamina -= 12;
@@ -1026,7 +1310,7 @@ export class ActiveRagdoll {
     const idleFootYawR = -0.14 * idleWeight;
 
     // --- LEFT LEG (Lead Stance Foot) ---
-    const rawCL = Math.max(0, cL);
+    const rawCL = THREE.MathUtils.clamp((cL + 0.18) / 1.18, 0, 1);
     const swingLiftL = rawCL * rawCL * (3 - 2 * rawCL) * this.strideBlend;
     const pivotYawL = isTurningInPlace ? turnSign * sL * 0.16 * this.strideBlend : 0;
     const thighLPitch =
@@ -1049,14 +1333,16 @@ export class ActiveRagdoll {
     );
 
     const kneeBendSwingL =
-      swingLiftL * (0.3 + 0.14 * speedNorm) * stepClearanceScale * (isTurningInPlace ? 0.65 : Math.max(0.55, dirMag));
+      swingLiftL * (0.38 + 0.16 * speedNorm) * stepClearanceScale * (isTurningInPlace ? 0.65 : Math.max(0.55, dirMag));
     const kneeFlexL =
       baseKneeFlexL -
       kneeBendSwingL -
-      Math.max(0, -sL * dirFwd) * 0.1 * this.strideBlend;
-    const shinLPitch = thighLPitch + kneeFlexL;
-    _euler.set(shinLPitch, legYawL, thighLRoll * 0.5);
-    _shinLQuat.setFromEuler(_euler);
+      Math.max(0, -sL * dirFwd) * 0.11 * this.strideBlend;
+    const tLR = this.bodies.thighL.rotation();
+    _qA.set(tLR.x, tLR.y, tLR.z, tLR.w);
+    _qB.slerpQuaternions(_qA, _thighLQuat, 0.38);
+    _kneeQuat.setFromAxisAngle(_rightAxis, kneeFlexL);
+    _shinLQuat.multiplyQuaternions(_qB, _kneeQuat);
     applyOrientationPDTorque(
       this.bodies.lowerLegL,
       _shinLQuat,
@@ -1067,9 +1353,15 @@ export class ActiveRagdoll {
       muscleScale,
     );
 
+    const sLR = this.bodies.lowerLegL.rotation();
+    _qA.set(sLR.x, sLR.y, sLR.z, sLR.w);
+    _euler.setFromQuaternion(_qA, 'YXZ');
+    const actualShinLPitch = _euler.x;
+    const heelStrikeL = Math.max(0, sL * dirFwd) * Math.max(0, -cL * 0.5 + 0.5);
+    const toeOffL = Math.max(0, -sL * dirFwd) * Math.max(0, -cL);
     const desiredFootLPitch =
-      swingLiftL * 0.16 + Math.max(0, sL * dirFwd) * 0.08 * this.strideBlend;
-    const footLPitch = THREE.MathUtils.clamp(desiredFootLPitch, shinLPitch - 0.3, shinLPitch + 0.38);
+      swingLiftL * 0.055 + (heelStrikeL * 0.12 - toeOffL * 0.13) * this.strideBlend;
+    const footLPitch = THREE.MathUtils.clamp(desiredFootLPitch, actualShinLPitch - 0.38, actualShinLPitch + 0.48);
     _euler.set(footLPitch, legYawL, 0);
     _thighLQuat.setFromEuler(_euler);
     applyOrientationPDTorque(
@@ -1083,7 +1375,7 @@ export class ActiveRagdoll {
     );
 
     // --- RIGHT LEG (Rear Drive Foot) ---
-    const rawCR = Math.max(0, cR);
+    const rawCR = THREE.MathUtils.clamp((cR + 0.18) / 1.18, 0, 1);
     const swingLiftR = rawCR * rawCR * (3 - 2 * rawCR) * this.strideBlend;
     const pivotYawR = isTurningInPlace ? turnSign * sR * 0.16 * this.strideBlend : 0;
     const thighRPitch =
@@ -1106,14 +1398,16 @@ export class ActiveRagdoll {
     );
 
     const kneeBendSwingR =
-      swingLiftR * (0.3 + 0.14 * speedNorm) * stepClearanceScale * (isTurningInPlace ? 0.65 : Math.max(0.55, dirMag));
+      swingLiftR * (0.38 + 0.16 * speedNorm) * stepClearanceScale * (isTurningInPlace ? 0.65 : Math.max(0.55, dirMag));
     const kneeFlexR =
       baseKneeFlexR -
       kneeBendSwingR -
-      Math.max(0, -sR * dirFwd) * 0.1 * this.strideBlend;
-    const shinRPitch = thighRPitch + kneeFlexR;
-    _euler.set(shinRPitch, legYawR, thighRRoll * 0.5);
-    _shinRQuat.setFromEuler(_euler);
+      Math.max(0, -sR * dirFwd) * 0.11 * this.strideBlend;
+    const tRR = this.bodies.thighR.rotation();
+    _qA.set(tRR.x, tRR.y, tRR.z, tRR.w);
+    _qB.slerpQuaternions(_qA, _thighRQuat, 0.38);
+    _kneeQuat.setFromAxisAngle(_rightAxis, kneeFlexR);
+    _shinRQuat.multiplyQuaternions(_qB, _kneeQuat);
     applyOrientationPDTorque(
       this.bodies.lowerLegR,
       _shinRQuat,
@@ -1124,9 +1418,15 @@ export class ActiveRagdoll {
       muscleScale,
     );
 
+    const sRR = this.bodies.lowerLegR.rotation();
+    _qA.set(sRR.x, sRR.y, sRR.z, sRR.w);
+    _euler.setFromQuaternion(_qA, 'YXZ');
+    const actualShinRPitch = _euler.x;
+    const heelStrikeR = Math.max(0, sR * dirFwd) * Math.max(0, -cR * 0.5 + 0.5);
+    const toeOffR = Math.max(0, -sR * dirFwd) * Math.max(0, -cR);
     const desiredFootRPitch =
-      swingLiftR * 0.16 + Math.max(0, sR * dirFwd) * 0.08 * this.strideBlend;
-    const footRPitch = THREE.MathUtils.clamp(desiredFootRPitch, shinRPitch - 0.3, shinRPitch + 0.38);
+      swingLiftR * 0.055 + (heelStrikeR * 0.12 - toeOffR * 0.13) * this.strideBlend;
+    const footRPitch = THREE.MathUtils.clamp(desiredFootRPitch, actualShinRPitch - 0.38, actualShinRPitch + 0.48);
     _euler.set(footRPitch, legYawR, 0);
     _thighRQuat.setFromEuler(_euler);
     applyOrientationPDTorque(

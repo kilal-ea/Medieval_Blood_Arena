@@ -1,5 +1,16 @@
 import type { WeaponType } from '../core/types';
 
+export interface WeaponPenetrationSpec {
+  canThrust: boolean;
+  canCut: boolean;
+  tipSharpness: number;
+  edgeSharpness: number;
+  maxDepth: number;
+  minThrustSpeed: number;
+  minCutSpeed: number;
+  extractionForce: number;
+}
+
 export interface WeaponSpec {
   type: WeaponType;
   label: string;
@@ -21,6 +32,7 @@ export interface WeaponSpec {
   /** Collision half-extents for the primary striking/blocking part */
   strikeHalfExtents: { x: number; y: number; z: number };
   strikeCenterY: number;
+  penetration: WeaponPenetrationSpec;
 }
 
 export const WEAPON_CATALOG: Record<WeaponType, WeaponSpec> = {
@@ -41,6 +53,16 @@ export const WEAPON_CATALOG: Record<WeaponType, WeaponSpec> = {
     sweetSpotY: 0.68,
     strikeHalfExtents: { x: 0.032, y: 0.45, z: 0.018 },
     strikeCenterY: 0.51,
+    penetration: {
+      canThrust: true,
+      canCut: true,
+      tipSharpness: 1.0,
+      edgeSharpness: 0.72,
+      maxDepth: 0.22,
+      minThrustSpeed: 2.55,
+      minCutSpeed: 5.4,
+      extractionForce: 26,
+    },
   },
   arming_sword: {
     type: 'arming_sword',
@@ -59,6 +81,16 @@ export const WEAPON_CATALOG: Record<WeaponType, WeaponSpec> = {
     sweetSpotY: 0.52,
     strikeHalfExtents: { x: 0.03, y: 0.35, z: 0.016 },
     strikeCenterY: 0.41,
+    penetration: {
+      canThrust: true,
+      canCut: true,
+      tipSharpness: 0.94,
+      edgeSharpness: 0.74,
+      maxDepth: 0.19,
+      minThrustSpeed: 2.45,
+      minCutSpeed: 5.1,
+      extractionForce: 23,
+    },
   },
   battle_axe: {
     type: 'battle_axe',
@@ -77,6 +109,16 @@ export const WEAPON_CATALOG: Record<WeaponType, WeaponSpec> = {
     sweetSpotY: 0.68,
     strikeHalfExtents: { x: 0.11, y: 0.16, z: 0.025 },
     strikeCenterY: 0.68,
+    penetration: {
+      canThrust: true,
+      canCut: true,
+      tipSharpness: 0.42,
+      edgeSharpness: 0.92,
+      maxDepth: 0.14,
+      minThrustSpeed: 5.8,
+      minCutSpeed: 4.1,
+      extractionForce: 32,
+    },
   },
   mace: {
     type: 'mace',
@@ -95,6 +137,16 @@ export const WEAPON_CATALOG: Record<WeaponType, WeaponSpec> = {
     sweetSpotY: 0.54,
     strikeHalfExtents: { x: 0.065, y: 0.11, z: 0.065 },
     strikeCenterY: 0.54,
+    penetration: {
+      canThrust: false,
+      canCut: false,
+      tipSharpness: 0,
+      edgeSharpness: 0,
+      maxDepth: 0,
+      minThrustSpeed: 999,
+      minCutSpeed: 999,
+      extractionForce: 0,
+    },
   },
   shield: {
     type: 'shield',
@@ -113,5 +165,15 @@ export const WEAPON_CATALOG: Record<WeaponType, WeaponSpec> = {
     sweetSpotY: 0.0,
     strikeHalfExtents: { x: 0.24, y: 0.32, z: 0.032 },
     strikeCenterY: 0.0,
+    penetration: {
+      canThrust: false,
+      canCut: false,
+      tipSharpness: 0,
+      edgeSharpness: 0,
+      maxDepth: 0,
+      minThrustSpeed: 999,
+      minCutSpeed: 999,
+      extractionForce: 0,
+    },
   },
 };

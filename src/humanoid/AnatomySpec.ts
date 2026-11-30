@@ -80,9 +80,9 @@ export const ANATOMY_SPECS: Record<BodyPartId, BodySegmentSpec> = {
     anchorParent: [0, 0.145, 0],
     anchorChild: [0, -0.045, 0],
     jointType: 'spherical',
-    kp: 8.0,
-    kd: 0.35,
-    maxTorque: 16,
+    kp: 13.5,
+    kd: 0.78,
+    maxTorque: 21,
   },
   head: {
     id: 'head',
@@ -96,9 +96,9 @@ export const ANATOMY_SPECS: Record<BodyPartId, BodySegmentSpec> = {
     anchorParent: [0, 0.05, 0],
     anchorChild: [0, -0.09, 0],
     jointType: 'spherical',
-    kp: 24,
-    kd: 1.25,
-    maxTorque: 26,
+    kp: 30,
+    kd: 1.75,
+    maxTorque: 32,
   },
 
   // Left Arm
@@ -333,3 +333,234 @@ export const BODY_PART_ORDER: BodyPartId[] = [
   'lowerLegR',
   'footR',
 ];
+
+export type SideSign = -1 | 1;
+
+export interface LimbMirrorEntry {
+  left: BodyPartId;
+  right: BodyPartId;
+  mirrorLocalX: -1;
+  mirrorTwistSign: -1;
+  mirrorHingeAxisSign: 1; // +X revolute axis stays +1 for both L and R sagittal bend
+}
+
+export const LIMB_MIRROR_PAIRS: readonly LimbMirrorEntry[] = [
+  { left: 'upperArmL', right: 'upperArmR', mirrorLocalX: -1, mirrorTwistSign: -1, mirrorHingeAxisSign: 1 },
+  { left: 'forearmL', right: 'forearmR', mirrorLocalX: -1, mirrorTwistSign: -1, mirrorHingeAxisSign: 1 },
+  { left: 'handL', right: 'handR', mirrorLocalX: -1, mirrorTwistSign: -1, mirrorHingeAxisSign: 1 },
+  { left: 'thighL', right: 'thighR', mirrorLocalX: -1, mirrorTwistSign: -1, mirrorHingeAxisSign: 1 },
+  { left: 'lowerLegL', right: 'lowerLegR', mirrorLocalX: -1, mirrorTwistSign: -1, mirrorHingeAxisSign: 1 },
+  { left: 'footL', right: 'footR', mirrorLocalX: -1, mirrorTwistSign: -1, mirrorHingeAxisSign: 1 },
+];
+
+export interface JointLimitSpec {
+  id: BodyPartId;
+  /** Maximum spherical swing angle around sagittal/pitch axis (rad) */
+  swingPitchMax: number;
+  /** Maximum spherical swing angle around lateral/abduction axis (rad) */
+  swingRollMax: number;
+  /** Minimum / maximum axial twist around local Y (rad) */
+  twistMin: number;
+  twistMax: number;
+  /** Revolute hinge limits (rad) when jointType === 'revolute' */
+  hingeMin?: number;
+  hingeMax?: number;
+  /** Soft wall stiffness (N*m / rad) and damping (N*m*s / rad) */
+  limitKp: number;
+  limitKd: number;
+  /** Maximum active muscle torque (N*m) */
+  maxTorqueCap: number;
+  /** Zero-torque muscle velocity ceiling (rad/s) for force-velocity curve */
+  muscleMaxOmega: number;
+}
+
+export const JOINT_LIMIT_SPECS: Record<Exclude<BodyPartId, 'pelvis'>, JointLimitSpec> = {
+  abdomen: {
+    id: 'abdomen',
+    swingPitchMax: 0.48,
+    swingRollMax: 0.38,
+    twistMin: -0.45,
+    twistMax: 0.45,
+    limitKp: 160,
+    limitKd: 8.5,
+    maxTorqueCap: 150,
+    muscleMaxOmega: 14,
+  },
+  chest: {
+    id: 'chest',
+    swingPitchMax: 0.46,
+    swingRollMax: 0.38,
+    twistMin: -0.5,
+    twistMax: 0.5,
+    limitKp: 190,
+    limitKd: 10,
+    maxTorqueCap: 165,
+    muscleMaxOmega: 14,
+  },
+  neck: {
+    id: 'neck',
+    swingPitchMax: 0.55,
+    swingRollMax: 0.45,
+    twistMin: -0.68,
+    twistMax: 0.68,
+    limitKp: 45,
+    limitKd: 2.5,
+    maxTorqueCap: 25,
+    muscleMaxOmega: 16,
+  },
+  head: {
+    id: 'head',
+    swingPitchMax: 0.55,
+    swingRollMax: 0.45,
+    twistMin: -0.75,
+    twistMax: 0.75,
+    limitKp: 55,
+    limitKd: 3.0,
+    maxTorqueCap: 35,
+    muscleMaxOmega: 16,
+  },
+  upperArmL: {
+    id: 'upperArmL',
+    swingPitchMax: 2.35,
+    swingRollMax: 1.75,
+    twistMin: -Math.PI * 0.5,
+    twistMax: Math.PI * 0.5,
+    limitKp: 95,
+    limitKd: 4.5,
+    maxTorqueCap: 85,
+    muscleMaxOmega: 22,
+  },
+  forearmL: {
+    id: 'forearmL',
+    swingPitchMax: 0.08,
+    swingRollMax: 0.08,
+    twistMin: -0.05,
+    twistMax: 0.05,
+    hingeMin: -0.05,
+    hingeMax: 2.35,
+    limitKp: 110,
+    limitKd: 4.2,
+    maxTorqueCap: 65,
+    muscleMaxOmega: 26,
+  },
+  handL: {
+    id: 'handL',
+    swingPitchMax: 1.22,
+    swingRollMax: 0.52,
+    twistMin: -1.5,
+    twistMax: 1.5,
+    limitKp: 75,
+    limitKd: 2.8,
+    maxTorqueCap: 34,
+    muscleMaxOmega: 28,
+  },
+  upperArmR: {
+    id: 'upperArmR',
+    swingPitchMax: 2.35,
+    swingRollMax: 1.75,
+    twistMin: -Math.PI * 0.5,
+    twistMax: Math.PI * 0.5,
+    limitKp: 95,
+    limitKd: 4.5,
+    maxTorqueCap: 85,
+    muscleMaxOmega: 22,
+  },
+  forearmR: {
+    id: 'forearmR',
+    swingPitchMax: 0.08,
+    swingRollMax: 0.08,
+    twistMin: -0.05,
+    twistMax: 0.05,
+    hingeMin: -0.05,
+    hingeMax: 2.35,
+    limitKp: 110,
+    limitKd: 4.2,
+    maxTorqueCap: 65,
+    muscleMaxOmega: 26,
+  },
+  handR: {
+    id: 'handR',
+    swingPitchMax: 1.22,
+    swingRollMax: 0.52,
+    twistMin: -1.5,
+    twistMax: 1.5,
+    limitKp: 75,
+    limitKd: 2.8,
+    maxTorqueCap: 34,
+    muscleMaxOmega: 28,
+  },
+  thighL: {
+    id: 'thighL',
+    swingPitchMax: 1.85,
+    swingRollMax: 0.95,
+    twistMin: -0.75,
+    twistMax: 0.75,
+    limitKp: 180,
+    limitKd: 8.0,
+    maxTorqueCap: 190,
+    muscleMaxOmega: 18,
+  },
+  lowerLegL: {
+    id: 'lowerLegL',
+    swingPitchMax: 0.08,
+    swingRollMax: 0.08,
+    twistMin: -0.05,
+    twistMax: 0.05,
+    hingeMin: -2.15,
+    hingeMax: 0.06,
+    limitKp: 160,
+    limitKd: 7.0,
+    maxTorqueCap: 165,
+    muscleMaxOmega: 20,
+  },
+  footL: {
+    id: 'footL',
+    swingPitchMax: 0.65,
+    swingRollMax: 0.2,
+    twistMin: -0.1,
+    twistMax: 0.1,
+    hingeMin: -0.65,
+    hingeMax: 0.65,
+    limitKp: 110,
+    limitKd: 4.5,
+    maxTorqueCap: 95,
+    muscleMaxOmega: 18,
+  },
+  thighR: {
+    id: 'thighR',
+    swingPitchMax: 1.85,
+    swingRollMax: 0.95,
+    twistMin: -0.75,
+    twistMax: 0.75,
+    limitKp: 180,
+    limitKd: 8.0,
+    maxTorqueCap: 190,
+    muscleMaxOmega: 18,
+  },
+  lowerLegR: {
+    id: 'lowerLegR',
+    swingPitchMax: 0.08,
+    swingRollMax: 0.08,
+    twistMin: -0.05,
+    twistMax: 0.05,
+    hingeMin: -2.15,
+    hingeMax: 0.06,
+    limitKp: 160,
+    limitKd: 7.0,
+    maxTorqueCap: 165,
+    muscleMaxOmega: 20,
+  },
+  footR: {
+    id: 'footR',
+    swingPitchMax: 0.65,
+    swingRollMax: 0.2,
+    twistMin: -0.1,
+    twistMax: 0.1,
+    hingeMin: -0.65,
+    hingeMax: 0.65,
+    limitKp: 110,
+    limitKd: 4.5,
+    maxTorqueCap: 95,
+    muscleMaxOmega: 18,
+  },
+};

@@ -1,0 +1,822 @@
+# MEDIEVAL BLOOD ARENA — FULL HUMAN BIOMECHANICS, NATURAL MOVEMENT, ELBOW SOLVER, LOCOMOTION, WEAPON HANDLING & UNARMED TRAINING REWORK
+
+You are working directly inside the existing Medieval Blood Arena project.
+
+Your task is to perform a deep, comprehensive biomechanical rework of the fighter's entire physical movement system to make the character move, balance, walk, turn, bend, reach, swing weapons, manipulate objects, and fight as naturally as a real human being.
+
+This is NOT a visual animation-only improvement.
+
+The character must remain a fully physics-driven, articulated humanoid whose movement emerges from coordinated physical control, joint constraints, body mechanics, momentum, balance, and direct player input.
+
+Do not create a new project. Do not migrate the architecture. Do not replace the current physics engine or existing combat system.
+
+Analyze the existing implementation and improve it directly.
+
+---
+
+## 1. COMPLETE HUMAN BIOMECHANICS — CORE OBJECTIVE
+
+Rework the entire fighter's movement system to respect human anatomy, natural joint articulation, physical balance, and coordinated movement.
+
+The fighter must behave like a physically controlled human body, not a collection of disconnected rigid bodies.
+
+Every movement should consider the relationship between:
+
+- Skeleton and joint structure.
+- Shoulder and upper arm.
+- Elbow and forearm.
+- Wrist and hand.
+- Spine and torso.
+- Pelvis and hips.
+- Knees and legs.
+- Ankles and feet.
+- Neck and head.
+- Body center of mass.
+- Gravity.
+- Momentum.
+- Ground contact.
+- Balance and posture.
+- Weapon weight and inertia.
+- Physical contact and collision.
+
+The entire body must work together during movement.
+
+Avoid robotic movement, unnatural limb rotation, joint flipping, exaggerated movement, disconnected body parts, excessive corrective forces, and unnatural transitions.
+
+The goal is a convincing human-like physical character that remains controllable by the player.
+
+---
+
+## 2. CRITICAL ELBOW BIOMECHANICS FIX
+
+Investigate and fix the existing elbow movement problem.
+
+The elbow currently bends or rotates in an unnatural direction, sometimes reaching an angle around 125 degrees and appearing to point backward toward the fighter's back.
+
+The problem is not simply the elbow flexion angle. Investigate the actual joint orientation, reference frames, local axes, solver configuration, shoulder orientation, elbow pole direction, forearm rotation, hand target, and anatomical bend plane.
+
+### Required corrections:
+
+- Correct the anatomical elbow bend direction.
+- Prevent the elbow from bending or flipping backward unnaturally.
+- Correct the local joint coordinate systems and rotational axes if they are incorrect.
+- Correct the IK pole vector or equivalent elbow direction reference.
+- Ensure the elbow bend plane remains anatomically consistent relative to the upper arm, shoulder, torso, and hand position.
+- Prevent sudden elbow flips when the player changes direction.
+- Prevent unnatural elbow twisting when the weapon moves behind, beside, or above the fighter.
+- Allow realistic elbow flexion and extension.
+- Preserve natural forearm rotation without twisting the elbow joint incorrectly.
+- Ensure the elbow remains stable while the hand moves through different positions.
+- Avoid excessive joint correction that causes jerky movement.
+- Prevent the shoulder from compensating for incorrect elbow orientation.
+- Avoid the arm collapsing into the body or penetrating the torso.
+- Ensure both left and right arms behave correctly using mirrored anatomical references.
+
+### Anatomical arm positioning:
+
+The arm must naturally adapt to:
+
+- Reaching forward.
+- Reaching sideways.
+- Raising the hand.
+- Lowering the hand.
+- Holding a weapon.
+- Bringing a weapon close to the body.
+- Moving a weapon behind the shoulder within anatomically reasonable limits.
+- Moving a weapon beside the hip.
+- Moving the hand across the chest.
+- Guarding.
+- Punching.
+- Pushing.
+- Grabbing.
+- Walking while holding an object.
+
+The elbow should follow the natural mechanical relationship between shoulder, elbow, wrist, and hand.
+
+Do not solve this problem by simply reducing mouse sensitivity or restricting the player's movement.
+
+Fix the root cause.
+
+---
+
+## 3. FULL ARM, SHOULDER, WRIST AND HAND COORDINATION
+
+Rework the arm controller to provide naturally coordinated human arm movement.
+
+The shoulder, upper arm, elbow, forearm, wrist, and hand must cooperate rather than independently fighting each other.
+
+### Shoulder mechanics:
+
+- Allow realistic shoulder movement.
+- Respect the anatomical range of motion.
+- Prevent excessive shoulder rotation.
+- Prevent unnatural shoulder displacement.
+- Allow natural raising, lowering, reaching, and rotational movement.
+- Coordinate shoulder movement with torso movement.
+- Avoid shoulder dislocation-like movement during ordinary player input.
+- Prevent the upper arm from moving through the torso.
+
+### Elbow mechanics:
+
+- Respect realistic flexion and extension.
+- Preserve the correct bend direction.
+- Prevent unnatural reverse bending.
+- Avoid sudden orientation flips.
+- Maintain smooth movement.
+- Coordinate the elbow with the shoulder and wrist.
+
+### Wrist and forearm:
+
+- Support realistic forearm pronation and supination.
+- Allow natural wrist flexion, extension, and deviation within reasonable anatomical limits.
+- Prevent excessive wrist twisting.
+- Preserve realistic grip orientation.
+- Allow the wrist to react naturally to weapon inertia.
+- Prevent the weapon from rotating independently of the actual grip when a physical grip is established.
+
+### Hands:
+
+- Improve hand orientation and control.
+- Preserve physical contact with weapons.
+- Allow the hand to naturally approach and grasp objects.
+- Support gripping, releasing, pushing and punching.
+- Avoid unnatural wrist-to-hand separation.
+- Ensure the hands remain connected to the arms through stable physical constraints.
+
+---
+
+## 4. NATURAL HUMAN WEAPON MOVEMENT AND SWINGING
+
+The weapon must be controlled through direct physical arm and hand movement.
+
+The player must be able to create their own weapon movement through manipulation of the hand, arm, wrist, shoulder, torso, and body.
+
+Do not implement canned attack animations.
+
+Do not implement predefined automatic sword swing animations.
+
+Do not introduce attack buttons that automatically execute attack motions.
+
+### Improve weapon movement so it feels physically natural:
+
+- Natural sword waving.
+- Natural weapon repositioning.
+- Natural shoulder and elbow coordination.
+- Natural wrist rotation.
+- Natural grip mechanics.
+- Realistic weapon momentum.
+- Realistic acceleration and deceleration.
+- Realistic inertia.
+- Natural follow-through.
+- Natural movement when changing direction.
+- Natural movement when lifting and lowering the weapon.
+- Natural weapon positioning near the hip, shoulder, chest and head.
+- Natural weapon movement while walking.
+- Natural weapon movement while turning.
+- Natural weapon movement while balancing.
+- Natural movement during defensive positioning.
+
+The player should feel as though they are physically manipulating a real object using their arm.
+
+The weapon should not feel like it is attached to an artificial mouse trajectory without regard to the human body.
+
+### Physical weapon manipulation:
+
+The weapon controller must work with the existing physics system.
+
+Ensure:
+
+- Grip stability.
+- Appropriate weapon inertia.
+- Stable hand-to-weapon interaction.
+- No unnecessary teleportation.
+- No artificial weapon snapping during ordinary movement.
+- No sudden weapon orientation changes.
+- No excessive constraint forces.
+- No unnatural wrist twisting.
+- No weapon control conflicts with the shoulder or elbow solver.
+
+The weapon should remain directly controllable without compromising the body's natural movement.
+
+---
+
+## 5. COMPLETE HUMAN-LIKE LOCOMOTION REWORK
+
+Rework the fighter's walking, turning, stopping, accelerating, and movement transitions.
+
+The character must move like a human being, not like a sliding physics capsule.
+
+### Walking mechanics:
+
+Implement or improve:
+
+- Natural alternating gait.
+- Proper foot lift.
+- Natural knee flexion.
+- Natural leg extension.
+- Natural hip movement.
+- Natural pelvis movement.
+- Natural torso movement.
+- Appropriate weight transfer between feet.
+- Natural balance.
+- Realistic foot placement.
+- Ground contact awareness.
+- Natural stride length.
+- Natural stride frequency.
+- Appropriate walking speed.
+- Smooth acceleration.
+- Smooth deceleration.
+- Natural stopping.
+- Natural turning while walking.
+- Natural directional changes.
+- Prevention of foot sliding.
+- Prevention of excessive leg stretching.
+- Prevention of unnatural knee bending.
+- Prevention of leg crossing and self-collision.
+- Appropriate center-of-mass positioning.
+
+### Foot mechanics:
+
+The feet should:
+
+- Maintain believable ground contact.
+- Lift naturally when walking.
+- Land naturally.
+- React appropriately to body movement.
+- Support the body.
+- Avoid penetrating the ground.
+- Avoid remaining frozen while the body moves.
+- Avoid sliding excessively.
+- Maintain appropriate foot orientation.
+
+### Balance and weight transfer:
+
+The body must dynamically balance while walking.
+
+The character must respond to:
+
+- Changes in walking direction.
+- Acceleration.
+- Deceleration.
+- Turning.
+- Weapon weight.
+- Arm movement.
+- Reaching.
+- External collisions.
+- Pushes.
+- Uneven balance.
+- Stopping.
+
+The pelvis, legs, torso, and arms must contribute to maintaining balance.
+
+Avoid making the body rigidly upright at all times.
+
+The body should naturally adjust posture depending on the player's actions.
+
+---
+
+## 6. FULL BODY COORDINATION AND NATURAL POSTURE
+
+Improve the relationship between all body segments.
+
+The fighter must not move their arms independently of the rest of their body in a way that looks artificial.
+
+### Torso:
+
+- Improve torso rotation.
+- Improve torso bending.
+- Improve posture.
+- Allow natural forward and backward leaning.
+- Allow natural lateral leaning.
+- Coordinate torso movement with the pelvis.
+- Coordinate torso rotation with weapon movement.
+- Avoid excessive spinal twisting.
+- Prevent unnatural torso deformation.
+- Maintain physical stability.
+
+### Pelvis and hips:
+
+- Improve hip rotation.
+- Improve pelvis orientation.
+- Coordinate pelvis movement with the legs.
+- Coordinate pelvis movement with torso rotation.
+- Support natural walking.
+- Support natural turning.
+- Support weight transfer.
+- Support reaching and combat movement.
+
+### Neck and head:
+
+- Improve neck articulation.
+- Allow natural head orientation.
+- Maintain believable posture.
+- Avoid unnatural neck twisting.
+- Coordinate head movement with torso orientation and balance.
+- Prevent the head from appearing detached or mechanically controlled.
+
+### Full body coordination:
+
+When the player moves an arm, the body should react appropriately when required.
+
+When the player swings, reaches, pushes, walks, turns, or changes posture, the body should maintain a natural physical relationship between its segments.
+
+Do not artificially force every movement to produce a dramatic body animation.
+
+The physical response must depend on the actual movement, momentum, balance, and external forces.
+
+---
+
+## 7. NATURAL PHYSICAL TRANSITIONS
+
+Improve transitions between movement states without relying on canned animations.
+
+The fighter must smoothly transition between:
+
+- Standing.
+- Walking.
+- Stopping.
+- Turning.
+- Reaching.
+- Weapon manipulation.
+- Guarding.
+- Lowering the weapon.
+- Raising the weapon.
+- Dropping equipment.
+- Picking up equipment.
+- Bare-handed movement.
+- Punching.
+- Pushing.
+- Physical reactions to collisions.
+
+Transitions must be physically coherent.
+
+Avoid:
+
+- Sudden limb repositioning.
+- Teleporting body parts.
+- Instant posture changes.
+- Abrupt joint target changes.
+- Unnatural rigid transitions.
+- Excessive damping.
+- Excessive stiffness.
+- Unnecessary movement locking.
+
+---
+
+## 8. REMOVE WEAPONS AND SHIELDS — PHYSICAL EQUIPMENT SYSTEM
+
+Implement the ability to fight without weapons and shields.
+
+The player must be able to physically drop, remove, pick up and manipulate equipment.
+
+### Equipment requirements:
+
+- Allow the player to drop their weapon.
+- Allow the player to drop their shield.
+- Allow the player to fight without either item.
+- Allow the player to pick up weapons from the training arena.
+- Allow the player to pick up shields from the training arena.
+- Preserve the physical nature of equipment.
+- Preserve collision and physics.
+- Prevent equipment from teleporting into the player's hand.
+- Ensure dropped equipment remains physically present.
+- Ensure the player can physically approach and interact with equipment.
+- Ensure the existing equipment system is reused or extended where possible.
+- Avoid breaking weapon grip mechanics.
+- Avoid breaking shield control.
+- Prevent orphaned joints or constraints when equipment is dropped.
+- Prevent equipment from remaining invisibly attached to the player.
+- Prevent unintended attachment to the wrong hand.
+- Allow the player to switch between equipped and unequipped states naturally.
+
+Equipment removal and pickup must be consistent with the existing physics and interaction architecture.
+
+---
+
+## 9. UNARMED COMBAT — BOTH HANDS PHYSICALLY CONTROLLABLE
+
+When the fighter is unarmed, both hands must be available for independent physical control.
+
+The player must be able to manipulate the left and right arms independently.
+
+Implement or improve:
+
+- Independent left-hand control.
+- Independent right-hand control.
+- Physical punching through direct movement.
+- Physical pushing.
+- Physical hand contact.
+- Natural arm positioning.
+- Natural elbow mechanics.
+- Natural shoulder mechanics.
+- Natural wrist mechanics.
+- Natural hand orientation.
+- Natural guard positions.
+- Two-hand movement coordination.
+- Physical collision between hands and opponents.
+- Natural body response to punching and pushing.
+- Natural balance adjustments.
+- Appropriate momentum transfer.
+- Realistic physical resistance during contact.
+
+Do not create automated punch animations.
+
+Do not create punch buttons that automatically execute predefined punches.
+
+The player's physical manipulation of the hands and arms must determine the movement.
+
+When one hand is occupied, preserve the correct existing equipment mechanics while allowing the other hand to remain available for its appropriate interactions.
+
+When both hands are free, both must be independently controllable.
+
+Ensure the system supports the existing desktop and mobile control architecture.
+
+---
+
+## 10. FREE TRAINING — START COMPLETELY UNARMED
+
+Modify the Free Training initial setup.
+
+### Starting state:
+
+The player must begin Free Training:
+
+- Without a sword.
+- Without a weapon.
+- Without a shield.
+- With both hands free.
+- With full physical control of both arms.
+
+Do not automatically equip weapons or shields when entering Free Training.
+
+### Training arena equipment:
+
+Place physically interactable equipment inside the training arena.
+
+For example:
+
+- Swords.
+- Other existing weapons.
+- Shields.
+- Different equipment currently supported by the game.
+
+Equipment must be physically available on the ground, racks, or suitable locations within the existing arena.
+
+The player must be able to:
+
+1. Enter Free Training with empty hands.
+2. Move naturally around the arena.
+3. Approach equipment.
+4. Pick up equipment using the existing physical interaction or grip mechanics.
+5. Equip a weapon.
+6. Equip a shield.
+7. Drop the weapon.
+8. Drop the shield.
+9. Return to bare-handed fighting.
+10. Pick up equipment again.
+
+The equipment placement must be compatible with the existing arena and physics system.
+
+Do not create an unnecessary new inventory system if the current physical equipment system can be extended.
+
+---
+
+## 11. DESKTOP AND MOBILE CONTROL COMPATIBILITY
+
+Preserve and improve existing controls.
+
+Do not unnecessarily redesign the control scheme.
+
+### Desktop:
+
+Preserve the current direct manipulation philosophy.
+
+The player should continue to control weapon and hand movement directly through the existing mouse-based interaction system.
+
+Preserve existing camera controls, movement controls, weapon manipulation, shield interaction, and other existing functionality unless a specific bug or conflict requires modification.
+
+Any newly introduced equipment interaction must be intuitive and compatible with the existing controls.
+
+### Mobile:
+
+Preserve the current mobile controls.
+
+Improve the relationship between:
+
+- Movement joystick.
+- Camera control.
+- Arm and weapon manipulation.
+- Left-hand control.
+- Right-hand control.
+- Physical equipment interaction.
+- Picking up and dropping equipment.
+
+Support multitouch where the existing architecture permits.
+
+Do not make mobile controls interfere with the physics-driven arm manipulation.
+
+Avoid introducing additional buttons unnecessarily.
+
+If additional controls are absolutely necessary, make them minimal, intuitive, and properly integrated into the existing mobile UI.
+
+---
+
+## 12. PHYSICS, JOINTS AND CONTROLLER ARCHITECTURE
+
+Inspect the existing physics and active-ragdoll implementation before making modifications.
+
+Review:
+
+- Joint controllers.
+- Joint limits.
+- Joint local axes.
+- Joint reference frames.
+- IK solvers.
+- Pole vectors.
+- Arm controllers.
+- Hand controllers.
+- Weapon controllers.
+- Locomotion controllers.
+- Balance controllers.
+- Ragdoll recovery.
+- Collision handling.
+- Physical grips.
+- Constraint lifecycle.
+- Body mass.
+- Inertia.
+- Damping.
+- Controller update order.
+- Physics timestep.
+- Target interpolation.
+- Force and torque limits.
+
+Improve the underlying architecture only where necessary to achieve the required biomechanical behavior.
+
+Avoid creating competing controllers that fight over the same rigid bodies.
+
+Ensure the different controllers cooperate:
+
+- Arm controller.
+- Elbow solver.
+- Hand controller.
+- Weapon controller.
+- Locomotion controller.
+- Balance controller.
+- Torso controller.
+- Equipment interaction system.
+
+Use appropriate physical control strategies and stable target interpolation.
+
+Ensure the movement remains responsive while preserving physical realism.
+
+Avoid solving every problem with excessively strong motors or rigid positional correction.
+
+---
+
+## 13. PERFORMANCE AND STABILITY
+
+Maintain performance across desktop and mobile.
+
+Avoid:
+
+- Excessive physics calculations.
+- Unnecessary allocations during physics updates.
+- Excessive controller instances.
+- Unstable joint constraints.
+- Excessive collision processing.
+- Unnecessary raycasts.
+- Frame-rate-dependent movement.
+- Physics timestep instability.
+
+Ensure physics movement remains consistent across different frame rates.
+
+Ensure the character remains controllable under normal gameplay conditions.
+
+---
+
+## 14. TESTING AND VALIDATION
+
+Do not claim success merely because the code compiles.
+
+Perform a thorough validation of the implementation.
+
+### Elbow tests:
+
+- Both elbows bend in the correct direction.
+- No reverse elbow bending.
+- No elbow flipping.
+- No unnatural backward elbow orientation.
+- No shoulder compensation caused by solver errors.
+- Stable elbow behavior during reaching.
+- Stable elbow behavior during weapon manipulation.
+- Stable elbow behavior while walking.
+- Stable elbow behavior when changing movement direction.
+
+### Arm tests:
+
+- Natural shoulder movement.
+- Natural elbow flexion.
+- Natural forearm rotation.
+- Natural wrist movement.
+- Natural grip.
+- Natural arm movement across different positions.
+- No excessive joint twisting.
+- No arm penetration through the torso.
+
+### Locomotion tests:
+
+- Walking.
+- Accelerating.
+- Stopping.
+- Turning.
+- Changing directions.
+- Foot lifting.
+- Foot landing.
+- Balance.
+- Weight transfer.
+- Walking while manipulating a weapon.
+- Walking with empty hands.
+- No excessive foot sliding.
+- No unnatural leg bending.
+
+### Full-body tests:
+
+- Torso and pelvis coordination.
+- Natural posture.
+- Head and neck movement.
+- Balance during arm movement.
+- Balance during weapon movement.
+- Physical response to collisions.
+- Stability during transitions.
+
+### Unarmed tests:
+
+- Both hands independently controllable.
+- Natural punching through physical movement.
+- Physical pushing.
+- Hand collisions.
+- Natural arm positioning.
+- Stable body response.
+
+### Equipment tests:
+
+- Free Training starts unarmed.
+- Free Training starts without shield.
+- Weapons are physically available in the arena.
+- Shields are physically available in the arena.
+- Equipment can be picked up.
+- Equipment can be dropped.
+- Equipment can be picked up again.
+- No broken constraints.
+- No invisible attachments.
+- No equipment teleportation.
+
+### Mobile tests:
+
+- Existing joystick remains functional.
+- Camera controls remain functional.
+- Arm manipulation remains functional.
+- Equipment interaction remains functional.
+- Multitouch does not introduce conflicts.
+
+Run available:
+
+- TypeScript checks.
+- Build checks.
+- Automated physics tests.
+- Controller tests.
+- Regression tests.
+
+If actual gameplay testing is possible in the available environment, test the fighter directly in Free Training.
+
+If actual gameplay testing is not possible, clearly state that it was not performed.
+
+Do not fabricate test results.
+
+---
+
+## 15. PRESERVE THE EXISTING PROJECT
+
+Strictly preserve:
+
+- Existing project architecture.
+- Existing game engine.
+- Existing physics engine.
+- Existing combat system.
+- Existing direct manipulation philosophy.
+- Existing desktop controls.
+- Existing mobile controls.
+- Existing game modes.
+- Existing player progression.
+- Existing UI unless modifications are necessary.
+- Existing functionality unrelated to this rework.
+
+Do not rewrite the entire project unnecessarily.
+
+Do not replace the current ragdoll with a conventional animated character.
+
+Do not introduce canned attack animations.
+
+Do not introduce automatic weapon swing animations.
+
+Do not introduce automatic punching animations.
+
+Do not turn the character into a rigid animation-driven avatar.
+
+The fighter must remain physics-driven.
+
+---
+
+## 16. IMPLEMENTATION WORKFLOW
+
+Follow this workflow:
+
+1. Inspect the existing project architecture.
+2. Identify the actual root cause of the elbow bending problem.
+3. Identify the root causes of unnatural arm movement, walking, and full-body coordination.
+4. Identify controller conflicts and joint configuration problems.
+5. Design a compatible biomechanical improvement strategy.
+6. Implement the elbow solver correction.
+7. Implement coordinated arm, shoulder, wrist and hand mechanics.
+8. Implement natural weapon handling.
+9. Implement natural full-body locomotion.
+10. Improve torso, pelvis, neck and head coordination.
+11. Improve physical transitions and balance.
+12. Implement equipment removal and pickup functionality.
+13. Modify Free Training to start completely unarmed and shieldless.
+14. Place physical weapons and shields inside the arena.
+15. Implement and validate independent unarmed hand control.
+16. Update desktop and mobile interaction where necessary.
+17. Run checks and regression tests.
+18. Fix discovered problems.
+19. Produce a detailed technical report.
+
+Make the actual code changes directly in the existing project.
+
+Do not stop after providing an analysis or proposed plan.
+
+---
+
+## 17. FINAL TECHNICAL REPORT
+
+Create or update a Markdown report named:
+
+`human_biomechanics_rework_report.md`
+
+Include:
+
+- Summary of the rework.
+- Files modified.
+- Root cause of the elbow problem.
+- Elbow solver and anatomical corrections.
+- Arm and shoulder improvements.
+- Wrist and hand improvements.
+- Full-body biomechanical improvements.
+- Locomotion improvements.
+- Balance and posture improvements.
+- Weapon handling improvements.
+- Unarmed combat improvements.
+- Equipment removal and pickup implementation.
+- Free Training starting-state changes.
+- Desktop control changes.
+- Mobile control changes.
+- Physics and performance changes.
+- Tests performed.
+- Test results.
+- Issues that remain.
+- Limitations of testing.
+- Confirmation of whether actual gameplay was tested.
+
+The report must accurately reflect what was actually implemented and tested.
+
+---
+
+## FINAL GOAL
+
+Transform Medieval Blood Arena's fighter into a convincing, naturally moving, physics-driven human combatant.
+
+The character must move with believable human anatomy and biomechanical coordination.
+
+The elbow must bend correctly.
+
+The shoulder, elbow, wrist and hand must cooperate.
+
+The torso, pelvis, legs and arms must work together.
+
+Walking must feel human.
+
+Turning and stopping must feel natural.
+
+Weapon manipulation must feel like controlling a real weapon through physical arm movement.
+
+Unarmed fighting must be possible with independently controlled hands.
+
+The fighter must be able to remove equipment, pick it up and fight without weapons or shields.
+
+Free Training must begin with an empty-handed fighter and physically available equipment inside the arena.
+
+Everything must remain directly player-controlled, physics-driven, responsive, anatomically coherent and compatible with the existing project.
+
+Prioritize physical realism, natural human biomechanics, stable physics, direct player control, and genuine gameplay quality over artificial animations or superficial visual improvements.
+
+Implement the complete rework directly in the existing project.

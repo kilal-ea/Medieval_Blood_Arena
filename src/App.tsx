@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { DEFAULT_SETTINGS, GameEngine } from './core/GameEngine';
+import { GameEngine } from './core/GameEngine';
+import { loadSavedSettings, saveSettings } from './controls/ControlTuning';
 import type {
   GameModeId,
   GameSettings,
@@ -19,26 +20,6 @@ import { MatchResultModal } from './ui/MatchResultModal';
 import { SettingsModal } from './ui/SettingsModal';
 import { ControlsModal } from './ui/ControlsModal';
 
-const SETTINGS_STORAGE_KEY = 'medieval_blood_arena_settings_v1';
-
-function loadSavedSettings(): GameSettings {
-  try {
-    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<GameSettings>;
-    return {
-      ...DEFAULT_SETTINGS,
-      ...parsed,
-      keyBindings: {
-        ...DEFAULT_SETTINGS.keyBindings,
-        ...(parsed.keyBindings ?? {}),
-      },
-    };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
-}
-
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
@@ -55,9 +36,14 @@ export default function App() {
   const [isTouchDevice, setIsTouchDevice] = useState(false);
 
   useEffect(() => {
-    const hasTouch =
-      'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 820;
-    setIsTouchDevice(hasTouch);
+    const checkTouch = () => {
+      const hasTouch =
+        'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 820;
+      setIsTouchDevice(hasTouch);
+    };
+    checkTouch();
+    window.addEventListener('resize', checkTouch);
+    return () => window.removeEventListener('resize', checkTouch);
   }, []);
 
   useEffect(() => {
@@ -103,11 +89,7 @@ export default function App() {
 
   const persistAndApplySettings = (next: GameSettings) => {
     setSettings(next);
-    try {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore storage quota errors
-    }
+    saveSettings(next);
     engineRef.current?.applySettings(next);
   };
 
@@ -115,11 +97,7 @@ export default function App() {
     if (!engineRef.current) return;
     const next = engineRef.current.applyQualityPreset(preset);
     setSettings(next);
-    try {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
+    saveSettings(next);
   };
 
   const handleKeyBindingsChange = (bindings: KeyBindings) => {
@@ -160,7 +138,7 @@ export default function App() {
     engineRef.current?.setupTitleShowcase();
   };
 
-  const handleEquipTrainingWeapons = (right: WeaponType, left: WeaponType | null) => {
+  const handleEquipTrainingWeapons = (right: WeaponType | null, left: WeaponType | null) => {
     engineRef.current?.equipPlayerWeapons(right, left);
   };
 
@@ -202,21 +180,33 @@ export default function App() {
             hud={hud}
             muted={settings.muted}
             showTelemetry={settings.showTelemetry}
+            isTouchDevice={isTouchDevice}
             onToggleMute={() => persistAndApplySettings({ ...settings, muted: !settings.muted })}
             onPause={handlePause}
-            onResetTraining={() => handleStartMode('training')}
+            onResetTraining={() => handleStartMode(activeMode)}
+            onMainMenu={handleMainMenu}
           />
 
-          {activeMode === 'training' && (
+          {(activeMode === 'training' || activeMode === 'free_training') && (
             <TrainingDock
               onEquipWeapons={handleEquipTrainingWeapons}
               sparringPaused={sparringPaused}
               onToggleSparring={handleToggleSparring}
+              isFreeTraining={activeMode === 'free_training'}
+              currentRightWeapon={hud.player.rightWeapon}
+              currentLeftWeapon={hud.player.leftWeapon}
             />
           )}
 
           {isTouchDevice && engineRef.current && (
-            <MobileControls input={engineRef.current.input} />
+            <MobileControls
+              input={engineRef.current.input}
+              settings={settings}
+              isFreeTraining={activeMode === 'free_training'}
+              isUnarmed={!hud.player.leftWeapon && !hud.player.rightWeapon}
+              hasRightWeapon={Boolean(hud.player.rightWeapon)}
+              hasLeftWeapon={Boolean(hud.player.leftWeapon)}
+            />
           )}
         </>
       )}

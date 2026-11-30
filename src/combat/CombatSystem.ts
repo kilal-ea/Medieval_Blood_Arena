@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import type { EventBus } from '../core/EventBus';
-import type { ColliderMetadata, CombatEvent, WeaponType } from '../core/types';
+import type { ColliderMetadata, CombatEvent, DummyHitZone, WeaponType } from '../core/types';
 import type { ActiveRagdoll } from '../humanoid/ActiveRagdoll';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { WeaponInstance } from '../weapons/WeaponInstance';
 import type { ParticlePool } from './ParticlePool';
 import type { AudioEngine } from '../audio/AudioEngine';
+import { PenetrationSystem } from './PenetrationSystem';
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -14,13 +15,16 @@ const _impulse = new THREE.Vector3();
 
 export interface TrainingDummyTarget {
   colliderHandle: number;
+  zone?: DummyHitZone;
   body: { applyImpulse(v: { x: number; y: number; z: number }, wakeUp: boolean): void };
-  onHit: (damage: number, pos: { x: number; y: number; z: number }) => void;
+  onHit: (damage: number, pos: { x: number; y: number; z: number }, impactSpeed?: number) => void;
 }
 
 export class CombatSystem {
   private pairCooldown = new Map<string, number>();
   private elapsedTime = 0;
+
+  public readonly penetration: PenetrationSystem;
 
   public hitstopTimer = 0;
   public cameraShake = 0;
@@ -35,10 +39,13 @@ export class CombatSystem {
     private readonly eventBus: EventBus,
     private readonly particles: ParticlePool,
     private readonly audio: AudioEngine,
-  ) {}
+  ) {
+    this.penetration = new PenetrationSystem(physics, particles, audio);
+  }
 
   public resetStats(): void {
     this.pairCooldown.clear();
+    this.penetration.clearAll();
     this.playerDamageDealt = 0;
     this.playerParries = 0;
     this.playerDisarms = 0;
@@ -54,7 +61,7 @@ export class CombatSystem {
   ): void {
     this.elapsedTime += dt;
 
-    // Drain Rapier contact force events
+    // Drain Rapier contact force events (never mutate Rapier joints inside drain callbacks)
     this.physics.eventQueue.drainContactForceEvents((event) => {
       const h1 = event.collider1();
       const h2 = event.collider2();
@@ -77,10 +84,13 @@ export class CombatSystem {
       );
     });
 
-    // Also drain collision events (mainly for fast started contacts & footstep dust)
+    // Drain collision events cleanly
     this.physics.eventQueue.drainCollisionEvents((_h1, _h2, _started) => {
-      // Handled smoothly via contact force events and weapon kinematics
+      // Handled via contact force events and weapon kinematics
     });
+
+    // Execute queued penetration embeds and axial extraction safely post-drain
+    this.penetration.postStep(dt, weapons);
   }
 
   private getCooldownKey(a: string, b: string): string {
@@ -151,7 +161,7 @@ export class CombatSystem {
         this.playerParries++;
       }
 
-      // Check physical disarm on heavy clashes!
+      // Check physical disarm on heavy clashes
       if (f1 && w1.heldSide && impactSpeed > 6.2) {
         const disarmed = f1.armController.applyGripImpact(
           this.physics,
@@ -194,9 +204,11 @@ export class CombatSystem {
     ) {
       const wMeta = meta1.kind === 'weapon' ? meta1 : meta2;
       const bMeta = meta1.kind === 'body' ? meta1 : meta2;
+      const bHandle = meta1.kind === 'body' ? h1 : h2;
       const weapon = wMeta.weaponId ? weapons.get(wMeta.weaponId) : undefined;
       const defender = bMeta.fighterId ? fighters.get(bMeta.fighterId) : undefined;
       if (!weapon || !defender || !weapon.ownerId || weapon.ownerId === defender.id) return;
+      if (weapon.isEmbedded) return;
 
       const attacker = fighters.get(weapon.ownerId);
       if (!attacker || attacker.isDead) return;
@@ -226,7 +238,8 @@ export class CombatSystem {
       );
 
       const speedFactor = THREE.MathUtils.clamp((impactSpeed - 1.5) / 8.5, 0.2, 1.85);
-      const armorMitigation = 1 - (bMeta.armorRating ?? 0.25) * (weapon.spec.bluntRatio > 0.7 ? 0.35 : 0.68);
+      const armorMitigation =
+        1 - (bMeta.armorRating ?? 0.25) * (weapon.spec.bluntRatio > 0.7 ? 0.35 : 0.68);
       const zoneMult = bMeta.damageMultiplier ?? 1.0;
 
       const rawDamage =
@@ -255,11 +268,21 @@ export class CombatSystem {
       const wasDead = defender.isDead;
       defender.applyDamage(finalDamage, balanceShock, partId, _impulse);
 
+      // Queue physical penetration candidate if blade tip/edge pierced flesh or armor
+      this.penetration.queueCandidate(
+        weapon,
+        bHandle,
+        targetBody,
+        bMeta.material ?? ((bMeta.armorRating ?? 0) > 0.4 ? 'armor' : 'flesh'),
+        bMeta.penetrable ?? true,
+        hitPos,
+        _relVel,
+      );
+
       if (attacker.isPlayer) {
         this.playerDamageDealt += finalDamage;
       }
 
-      // Visual & Audio feedback
       const armoredZone = (bMeta.armorRating ?? 0) > 0.4;
       if (armoredZone) {
         this.particles.spawnSparks(hitPos, 6);
@@ -289,35 +312,91 @@ export class CombatSystem {
       (meta2.kind === 'weapon' && meta1.kind === 'dummy')
     ) {
       const wMeta = meta1.kind === 'weapon' ? meta1 : meta2;
+      const dMeta = meta1.kind === 'dummy' ? meta1 : meta2;
       const dHandle = meta1.kind === 'dummy' ? h1 : h2;
       const weapon = wMeta.weaponId ? weapons.get(wMeta.weaponId) : undefined;
       const dummy = dummies.find((d) => d.colliderHandle === dHandle);
-      if (!weapon || !dummy) return;
+      if (!weapon || !dummy || weapon.isEmbedded) return;
 
       const key = this.getCooldownKey(weapon.id, `dummy_${dHandle}`);
       if (this.isOnCooldown(key, 0.22)) return;
 
-      const speed = weapon.sweetSpotVelocity.length();
+      const dCol = this.physics.world.getCollider(dHandle);
+      const dBody = dCol?.parent();
+      if (dBody) {
+        const dv = dBody.linvel();
+        _v1.set(dv.x, dv.y, dv.z);
+        _relVel.copy(weapon.sweetSpotVelocity).sub(_v1);
+      } else {
+        _relVel.copy(weapon.sweetSpotVelocity);
+      }
+      const speed = _relVel.length();
       if (speed < 2.0) return;
       this.markCooldown(key);
 
-      const dmg = Math.round(weapon.spec.baseDamage * THREE.MathUtils.clamp(speed / 8, 0.3, 1.5));
-      this.particles.spawnDust(weapon.sweetSpotWorld, 7);
+      const dmg = Math.round(
+        weapon.spec.baseDamage *
+          THREE.MathUtils.clamp(speed / 7.5, 0.3, 1.65) *
+          (dummy.zone === 'head' ? 1.35 : dummy.zone === 'torso' ? 1.0 : 0.85),
+      );
+      this.particles.spawnDust(weapon.sweetSpotWorld, 8);
       this.audio.playImpact('wood', Math.min(1, speed / 9));
-      this.hitstopTimer = Math.max(this.hitstopTimer, 0.025);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.022);
       dummy.body.applyImpulse(
         {
-          x: weapon.sweetSpotVelocity.x * weapon.spec.mass * 0.9,
-          y: 1.5,
-          z: weapon.sweetSpotVelocity.z * weapon.spec.mass * 0.9,
+          x: weapon.sweetSpotVelocity.x * weapon.spec.mass * 1.15,
+          y: 1.8,
+          z: weapon.sweetSpotVelocity.z * weapon.spec.mass * 1.15,
         },
         true,
       );
-      dummy.onHit(dmg, weapon.sweetSpotWorld);
+      dummy.onHit(dmg, weapon.sweetSpotWorld, speed);
+
+      if (dBody) {
+        this.penetration.queueCandidate(
+          weapon,
+          dHandle,
+          dBody,
+          dMeta.material ?? 'straw',
+          dMeta.penetrable ?? true,
+          weapon.tipWorld,
+          _relVel,
+        );
+      }
       return;
     }
 
-    // 4. Unarmed Hand/Forearm Punch vs Body
+    // 3b. Weapon vs Penetrable Wood Environment (barriers / stakes / dummy posts)
+    if (
+      (meta1.kind === 'weapon' && meta2.kind === 'environment') ||
+      (meta2.kind === 'weapon' && meta1.kind === 'environment')
+    ) {
+      const wMeta = meta1.kind === 'weapon' ? meta1 : meta2;
+      const eMeta = meta1.kind === 'environment' ? meta1 : meta2;
+      const eHandle = meta1.kind === 'environment' ? h1 : h2;
+      if (!eMeta.penetrable || eMeta.material !== 'wood') return;
+      const weapon = wMeta.weaponId ? weapons.get(wMeta.weaponId) : undefined;
+      if (!weapon || !weapon.ownerId || weapon.isEmbedded) return;
+
+      const eCol = this.physics.world.getCollider(eHandle);
+      const eBody = eCol?.parent();
+      if (!eBody) return;
+
+      const speed = weapon.sweetSpotVelocity.length();
+      if (speed < 3.4) return;
+      this.penetration.queueCandidate(
+        weapon,
+        eHandle,
+        eBody,
+        eMeta.material,
+        eMeta.penetrable,
+        weapon.tipWorld,
+        weapon.sweetSpotVelocity,
+      );
+      return;
+    }
+
+    // 4. Unarmed Hand/Fist Strike vs Enemy Body
     if (
       meta1.kind === 'body' &&
       meta2.kind === 'body' &&
@@ -336,22 +415,199 @@ export class CombatSystem {
       if (!attacker || !defender || attacker.isDead || defender.isDead) return;
 
       const handPart = attackerMeta.bodyPart!;
+      const isHandUnarmed =
+        handPart === 'handL'
+          ? !attacker.armController.leftWeapon
+          : !attacker.armController.rightWeapon;
+      if (!isHandUnarmed) return;
+
       const handBody = attacker.bodies[handPart];
+      const defPart = defenderMeta.bodyPart ?? 'chest';
+      const defBody = defender.bodies[defPart];
       const hv = handBody.linvel();
-      const speed = Math.hypot(hv.x, hv.y, hv.z);
-      if (speed < 3.8) return;
+      const dv = defBody.linvel();
+      const preVel =
+        handPart === 'handL'
+          ? attacker.armController.preStepHandVelL
+          : attacker.armController.preStepHandVelR;
+      _v1.set(hv.x - dv.x, hv.y - dv.y, hv.z - dv.z);
+      _relVel.set(preVel.x - dv.x, preVel.y - dv.y, preVel.z - dv.z);
+      if (_v1.lengthSq() > _relVel.lengthSq()) {
+        _relVel.copy(_v1);
+      }
+      const speed = _relVel.length();
+      if (speed < 1.65) return;
 
       const key = this.getCooldownKey(`${attacker.id}_${handPart}`, defender.id);
-      if (this.isOnCooldown(key, 0.35)) return;
+      if (this.isOnCooldown(key, 0.28)) return;
+      this.markCooldown(key);
 
-      const dmg = Math.round(4 + speed * 0.8);
+      // Physical fist/forearm strike mass (~2.5 kg effective arm-fist impulse)
+      const effectiveMass = 2.5;
+      const speedFactor = THREE.MathUtils.clamp((speed - 1.8) / 6.5, 0.25, 1.85);
+      const armorMitigation = 1 - (defenderMeta.armorRating ?? 0.25) * 0.42;
+      const zoneMult = defenderMeta.damageMultiplier ?? 1.0;
+      const dmg = Math.max(3, Math.round((6 + speed * 1.45 * effectiveMass * 0.55) * armorMitigation * zoneMult));
+
       const hp = handBody.translation();
       const pos = { x: hp.x, y: hp.y, z: hp.z };
-      defender.applyDamage(dmg, 0.16, defenderMeta.bodyPart ?? 'chest', new THREE.Vector3(hv.x * 1.6, 1.5, hv.z * 1.6));
-      this.audio.playImpact('flesh', 0.45);
-      this.particles.spawnDust(pos, 4);
+      _v2.copy(_relVel).normalize();
+      _impulse.copy(_v2).multiplyScalar(Math.min(22, speed * effectiveMass * 1.35));
+      _impulse.y += 1.4;
+
+      const wasKnocked = defender.isKnockedDown;
+      const wasDead = defender.isDead;
+      const balanceShock = (0.12 + effectiveMass * 0.04) * speedFactor;
+      defender.applyDamage(dmg, balanceShock, defPart, _impulse);
+
+      // Equal & opposite recoil impulse onto attacker's striking hand/forearm
+      handBody.applyImpulse(
+        { x: -_impulse.x * 0.32, y: 0.4, z: -_impulse.z * 0.32 },
+        true,
+      );
+
+      const armoredZone = (defenderMeta.armorRating ?? 0) > 0.4;
+      if (armoredZone) {
+        this.particles.spawnSparks(pos, 4);
+      } else {
+        this.particles.spawnDust(pos, 5);
+      }
+      this.audio.playImpact(armoredZone ? 'armor' : 'flesh', Math.min(1, speed / 7.5));
+      if (attacker.isPlayer || defender.isPlayer) {
+        this.cameraShake = Math.max(this.cameraShake, dmg > 14 ? 0.14 : 0.08);
+        this.hitstopTimer = Math.max(this.hitstopTimer, 0.024);
+      }
       if (attacker.isPlayer) this.playerDamageDealt += dmg;
+
       this.emitEvent('hit', dmg, speed, attacker.id, defender.id, 'mace' as WeaponType, pos);
+      if (!wasKnocked && defender.isKnockedDown && !defender.isDead) {
+        this.emitEvent('knockdown', dmg, speed, attacker.id, defender.id, 'mace' as WeaponType, pos);
+      }
+      if (!wasDead && defender.isDead) {
+        this.emitEvent('death', dmg, speed, attacker.id, defender.id, 'mace' as WeaponType, pos);
+      }
+      return;
+    }
+
+    // 5. Unarmed Hand/Fist Strike vs Training Dummy
+    if (
+      (meta1.kind === 'body' && meta2.kind === 'dummy') ||
+      (meta2.kind === 'body' && meta1.kind === 'dummy')
+    ) {
+      const bMeta = meta1.kind === 'body' ? meta1 : meta2;
+      if (bMeta.bodyPart !== 'handL' && bMeta.bodyPart !== 'handR') return;
+      const dHandle = meta1.kind === 'dummy' ? h1 : h2;
+      const attacker = bMeta.fighterId ? fighters.get(bMeta.fighterId) : undefined;
+      const dummy = dummies.find((d) => d.colliderHandle === dHandle);
+      if (!attacker || !dummy || attacker.isDead) return;
+
+      const isHandUnarmed =
+        bMeta.bodyPart === 'handL'
+          ? !attacker.armController.leftWeapon
+          : !attacker.armController.rightWeapon;
+      if (!isHandUnarmed) return;
+
+      const handBody = attacker.bodies[bMeta.bodyPart];
+      const hv = handBody.linvel();
+      const preVel =
+        bMeta.bodyPart === 'handL'
+          ? attacker.armController.preStepHandVelL
+          : attacker.armController.preStepHandVelR;
+      const dCol = this.physics.world.getCollider(dHandle);
+      const dBody = dCol?.parent();
+      if (dBody) {
+        const dv = dBody.linvel();
+        _v1.set(hv.x - dv.x, hv.y - dv.y, hv.z - dv.z);
+        _relVel.set(preVel.x - dv.x, preVel.y - dv.y, preVel.z - dv.z);
+      } else {
+        _v1.set(hv.x, hv.y, hv.z);
+        _relVel.copy(preVel);
+      }
+      if (_v1.lengthSq() > _relVel.lengthSq()) {
+        _relVel.copy(_v1);
+      }
+      const speed = _relVel.length();
+      if (speed < 1.55) return;
+
+      const key = this.getCooldownKey(`${attacker.id}_${bMeta.bodyPart}`, `dummy_${dHandle}`);
+      if (this.isOnCooldown(key, 0.25)) return;
+      this.markCooldown(key);
+
+      const dmg = Math.max(
+        4,
+        Math.round(
+          (5 + speed * 1.45) *
+            (dummy.zone === 'head' ? 1.3 : dummy.zone === 'torso' ? 1.0 : 0.85),
+        ),
+      );
+      const hp = handBody.translation();
+      const pos = { x: hp.x, y: hp.y, z: hp.z };
+      this.particles.spawnDust(pos, 6);
+      this.audio.playImpact('wood', Math.min(1, speed / 8));
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.018);
+
+      dummy.body.applyImpulse(
+        {
+          x: _relVel.x * 2.4,
+          y: 1.5,
+          z: _relVel.z * 2.4,
+        },
+        true,
+      );
+      handBody.applyImpulse(
+        {
+          x: -_relVel.x * 0.75,
+          y: 0.4,
+          z: -_relVel.z * 0.75,
+        },
+        true,
+      );
+      dummy.onHit(dmg, pos, speed);
+      return;
+    }
+
+    // 6. Unarmed Hand/Fist Strike vs Enemy Shield (Blocked Punch)
+    if (
+      (meta1.kind === 'body' && meta2.kind === 'shield') ||
+      (meta2.kind === 'body' && meta1.kind === 'shield')
+    ) {
+      const bMeta = meta1.kind === 'body' ? meta1 : meta2;
+      const sMeta = meta1.kind === 'shield' ? meta1 : meta2;
+      if (bMeta.bodyPart !== 'handL' && bMeta.bodyPart !== 'handR') return;
+      const attacker = bMeta.fighterId ? fighters.get(bMeta.fighterId) : undefined;
+      const shield = sMeta.weaponId ? weapons.get(sMeta.weaponId) : undefined;
+      if (!attacker || !shield || attacker.isDead || shield.ownerId === attacker.id) return;
+
+      const isHandUnarmed =
+        bMeta.bodyPart === 'handL'
+          ? !attacker.armController.leftWeapon
+          : !attacker.armController.rightWeapon;
+      if (!isHandUnarmed) return;
+
+      const handBody = attacker.bodies[bMeta.bodyPart];
+      const hv = handBody.linvel();
+      const preVel =
+        bMeta.bodyPart === 'handL'
+          ? attacker.armController.preStepHandVelL
+          : attacker.armController.preStepHandVelR;
+      _v1.set(hv.x, hv.y, hv.z).sub(shield.sweetSpotVelocity);
+      _relVel.copy(preVel).sub(shield.sweetSpotVelocity);
+      if (_v1.lengthSq() > _relVel.lengthSq()) {
+        _relVel.copy(_v1);
+      }
+      const speed = _relVel.length();
+      if (speed < 1.85) return;
+
+      const key = this.getCooldownKey(`${attacker.id}_${bMeta.bodyPart}`, shield.id);
+      if (this.isOnCooldown(key, 0.28)) return;
+      this.markCooldown(key);
+
+      const hp = handBody.translation();
+      const pos = { x: hp.x, y: hp.y, z: hp.z };
+      this.audio.playClang('shield', Math.min(1, speed / 9));
+      this.particles.spawnDust(pos, 4);
+      handBody.applyImpulse({ x: -_relVel.x * 1.1, y: 0.5, z: -_relVel.z * 1.1 }, true);
+      shield.body.applyImpulse({ x: _relVel.x * 1.4, y: 0.5, z: _relVel.z * 1.4 }, true);
     }
   }
 

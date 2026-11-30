@@ -19,24 +19,32 @@ export interface FighterAppearance {
 export interface SegmentMeshResult {
   group: THREE.Group;
   fingersPivot?: THREE.Group;
+  thumbMesh?: THREE.Mesh;
   flashMaterials: THREE.MeshStandardMaterial[];
 }
 
 interface SharedHumanoidGeometries {
   cranium: THREE.LatheGeometry;
+  jawLathe: THREE.LatheGeometry;
+  neckLathe: THREE.LatheGeometry;
   armoredChest: THREE.LatheGeometry;
   gambesonChest: THREE.LatheGeometry;
   waistLathe: THREE.LatheGeometry;
+  pelvisLathe: THREE.LatheGeometry;
   upperArmLathe: THREE.LatheGeometry;
   forearmLathe: THREE.LatheGeometry;
   thighLathe: THREE.LatheGeometry;
   calfLathe: THREE.LatheGeometry;
+  bootVampLathe: THREE.LatheGeometry;
+  palmGeo: THREE.ExtrudeGeometry;
   kettleBrim: THREE.LatheGeometry;
   salletTail: THREE.ExtrudeGeometry;
   keelRidge: THREE.ExtrudeGeometry;
   eyeSphere: THREE.SphereGeometry;
   pupilSphere: THREE.SphereGeometry;
   earSphere: THREE.SphereGeometry;
+  jointSphere: THREE.SphereGeometry;
+  fingerSegGeo: THREE.CapsuleGeometry;
 }
 
 let cachedGeos: SharedHumanoidGeometries | null = null;
@@ -61,6 +69,34 @@ function getSharedGeometries(): SharedHumanoidGeometries {
   );
   cranium.computeVertexNormals();
 
+  // Tapered jaw & mandible profile (replaces boxy lower jaw)
+  const jawLathe = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.0, -0.044),
+      new THREE.Vector2(0.028, -0.042),
+      new THREE.Vector2(0.052, -0.02),
+      new THREE.Vector2(0.064, 0.012),
+      new THREE.Vector2(0.056, 0.036),
+      new THREE.Vector2(0.0, 0.038),
+    ],
+    12,
+  );
+  jawLathe.computeVertexNormals();
+
+  // Sternocleidomastoid tapered neck flaring naturally into trapezius/clavicle base
+  const neckLathe = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.0, -0.05),
+      new THREE.Vector2(0.064, -0.048),
+      new THREE.Vector2(0.054, -0.012),
+      new THREE.Vector2(0.047, 0.025),
+      new THREE.Vector2(0.046, 0.048),
+      new THREE.Vector2(0.0, 0.05),
+    ],
+    12,
+  );
+  neckLathe.computeVertexNormals();
+
   // Contoured breastplate cuirass profile (rib taper -> chest swell -> shoulder taper)
   const armoredChest = new THREE.LatheGeometry(
     [
@@ -68,10 +104,10 @@ function getSharedGeometries(): SharedHumanoidGeometries {
       new THREE.Vector2(0.136, -0.13),
       new THREE.Vector2(0.144, -0.065),
       new THREE.Vector2(0.168, 0.02),
-      new THREE.Vector2(0.172, 0.085),
-      new THREE.Vector2(0.142, 0.126),
-      new THREE.Vector2(0.068, 0.136),
-      new THREE.Vector2(0.0, 0.138),
+      new THREE.Vector2(0.176, 0.085),
+      new THREE.Vector2(0.148, 0.126),
+      new THREE.Vector2(0.072, 0.138),
+      new THREE.Vector2(0.0, 0.142),
     ],
     14,
   );
@@ -83,10 +119,10 @@ function getSharedGeometries(): SharedHumanoidGeometries {
       new THREE.Vector2(0.0, -0.138),
       new THREE.Vector2(0.132, -0.136),
       new THREE.Vector2(0.145, -0.05),
-      new THREE.Vector2(0.164, 0.04),
-      new THREE.Vector2(0.155, 0.115),
-      new THREE.Vector2(0.068, 0.135),
-      new THREE.Vector2(0.0, 0.138),
+      new THREE.Vector2(0.166, 0.04),
+      new THREE.Vector2(0.158, 0.118),
+      new THREE.Vector2(0.072, 0.138),
+      new THREE.Vector2(0.0, 0.142),
     ],
     12,
   );
@@ -97,27 +133,40 @@ function getSharedGeometries(): SharedHumanoidGeometries {
     [
       new THREE.Vector2(0.0, -0.095),
       new THREE.Vector2(0.136, -0.092),
-      new THREE.Vector2(0.128, -0.02),
+      new THREE.Vector2(0.124, -0.02),
       new THREE.Vector2(0.136, 0.05),
-      new THREE.Vector2(0.142, 0.092),
+      new THREE.Vector2(0.144, 0.092),
       new THREE.Vector2(0.0, 0.095),
     ],
     12,
   );
   waistLathe.computeVertexNormals();
 
+  // Rounded iliac pelvis transition
+  const pelvisLathe = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.0, -0.082),
+      new THREE.Vector2(0.148, -0.072),
+      new THREE.Vector2(0.152, 0.0),
+      new THREE.Vector2(0.14, 0.072),
+      new THREE.Vector2(0.0, 0.082),
+    ],
+    12,
+  );
+  pelvisLathe.computeVertexNormals();
+
   // Deltoid-to-bicep-to-elbow upper arm profile
   const upperArmLathe = new THREE.LatheGeometry(
     [
       new THREE.Vector2(0.0, -0.145),
-      new THREE.Vector2(0.042, -0.135),
-      new THREE.Vector2(0.048, -0.05),
-      new THREE.Vector2(0.055, 0.03),
-      new THREE.Vector2(0.058, 0.095),
-      new THREE.Vector2(0.044, 0.136),
-      new THREE.Vector2(0.0, 0.145),
+      new THREE.Vector2(0.04, -0.136),
+      new THREE.Vector2(0.047, -0.05),
+      new THREE.Vector2(0.056, 0.03),
+      new THREE.Vector2(0.06, 0.095),
+      new THREE.Vector2(0.048, 0.138),
+      new THREE.Vector2(0.0, 0.148),
     ],
-    10,
+    12,
   );
   upperArmLathe.computeVertexNormals();
 
@@ -125,14 +174,14 @@ function getSharedGeometries(): SharedHumanoidGeometries {
   const forearmLathe = new THREE.LatheGeometry(
     [
       new THREE.Vector2(0.0, -0.138),
-      new THREE.Vector2(0.032, -0.128),
-      new THREE.Vector2(0.036, -0.055),
-      new THREE.Vector2(0.047, 0.035),
-      new THREE.Vector2(0.048, 0.095),
-      new THREE.Vector2(0.038, 0.13),
-      new THREE.Vector2(0.0, 0.138),
+      new THREE.Vector2(0.03, -0.132),
+      new THREE.Vector2(0.035, -0.055),
+      new THREE.Vector2(0.048, 0.035),
+      new THREE.Vector2(0.05, 0.095),
+      new THREE.Vector2(0.04, 0.132),
+      new THREE.Vector2(0.0, 0.14),
     ],
-    10,
+    12,
   );
   forearmLathe.computeVertexNormals();
 
@@ -141,10 +190,10 @@ function getSharedGeometries(): SharedHumanoidGeometries {
     [
       new THREE.Vector2(0.0, -0.19),
       new THREE.Vector2(0.054, -0.175),
-      new THREE.Vector2(0.066, -0.07),
-      new THREE.Vector2(0.076, 0.04),
-      new THREE.Vector2(0.078, 0.13),
-      new THREE.Vector2(0.06, 0.18),
+      new THREE.Vector2(0.068, -0.07),
+      new THREE.Vector2(0.078, 0.04),
+      new THREE.Vector2(0.08, 0.13),
+      new THREE.Vector2(0.062, 0.18),
       new THREE.Vector2(0.0, 0.19),
     ],
     12,
@@ -157,15 +206,45 @@ function getSharedGeometries(): SharedHumanoidGeometries {
       new THREE.Vector2(0.0, -0.19),
       new THREE.Vector2(0.036, -0.178),
       new THREE.Vector2(0.042, -0.095),
-      new THREE.Vector2(0.058, 0.015),
-      new THREE.Vector2(0.06, 0.085),
+      new THREE.Vector2(0.059, 0.015),
+      new THREE.Vector2(0.062, 0.085),
       new THREE.Vector2(0.052, 0.155),
-      new THREE.Vector2(0.042, 0.182),
+      new THREE.Vector2(0.043, 0.182),
       new THREE.Vector2(0.0, 0.19),
     ],
     12,
   );
   calfLathe.computeVertexNormals();
+
+  // Sculpted medieval boot vamp / sole arch
+  const bootVampLathe = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.0, -0.09),
+      new THREE.Vector2(0.034, -0.075),
+      new THREE.Vector2(0.048, -0.025),
+      new THREE.Vector2(0.054, 0.04),
+      new THREE.Vector2(0.05, 0.082),
+      new THREE.Vector2(0.0, 0.09),
+    ],
+    12,
+  );
+  bootVampLathe.computeVertexNormals();
+
+  // Beveled sculpted anatomical palm
+  const palmShape = new THREE.Shape();
+  palmShape.moveTo(-0.028, 0.038);
+  palmShape.quadraticCurveTo(0, 0.044, 0.028, 0.038);
+  palmShape.lineTo(0.033, -0.028);
+  palmShape.quadraticCurveTo(0, -0.04, -0.033, -0.028);
+  palmShape.closePath();
+  const palmGeo = new THREE.ExtrudeGeometry(palmShape, {
+    depth: 0.026,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.006,
+    bevelSegments: 2,
+  });
+  palmGeo.center();
 
   // Sloped infantry kettle-hat brim
   const kettleBrim = new THREE.LatheGeometry(
@@ -216,19 +295,26 @@ function getSharedGeometries(): SharedHumanoidGeometries {
 
   cachedGeos = {
     cranium,
+    jawLathe,
+    neckLathe,
     armoredChest,
     gambesonChest,
     waistLathe,
+    pelvisLathe,
     upperArmLathe,
     forearmLathe,
     thighLathe,
     calfLathe,
+    bootVampLathe,
+    palmGeo,
     kettleBrim,
     salletTail,
     keelRidge,
     eyeSphere: new THREE.SphereGeometry(0.012, 8, 8),
     pupilSphere: new THREE.SphereGeometry(0.0068, 8, 6),
     earSphere: new THREE.SphereGeometry(0.022, 8, 6),
+    jointSphere: new THREE.SphereGeometry(0.048, 10, 8),
+    fingerSegGeo: new THREE.CapsuleGeometry(0.0062, 0.022, 4, 6),
   };
   return cachedGeos;
 }
@@ -361,31 +447,32 @@ export function createSegmentMesh(
     skin,
   ];
   let fingersPivot: THREE.Group | undefined;
+  let thumbMesh: THREE.Mesh | undefined;
 
   switch (partId) {
     case 'head': {
-      // 1. Sculpted anatomical head & jaw (forward = -Z)
+      // 1. Sculpted anatomical head & contoured mandible jaw (forward = -Z)
       const cranium = new THREE.Mesh(geos.cranium, skin);
       cranium.scale.set(0.84, 1.0, 1.03);
       group.add(cranium);
 
-      const lowerJaw = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.056, 0.102), skin);
-      lowerJaw.position.set(0, -0.056, -0.022);
+      const lowerJaw = new THREE.Mesh(geos.jawLathe, skin);
+      lowerJaw.scale.set(0.86, 1.0, 1.15);
+      lowerJaw.position.set(0, -0.056, -0.02);
       group.add(lowerJaw);
 
-      const chin = new THREE.Mesh(new THREE.SphereGeometry(0.034, 8, 8), skin);
-      chin.scale.set(1.05, 0.85, 0.9);
-      chin.position.set(0, -0.076, -0.062);
+      const chin = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), skin);
+      chin.scale.set(0.95, 0.85, 0.9);
+      chin.position.set(0, -0.082, -0.068);
       group.add(chin);
 
-      // Cheekbones & brow ridge for real facial structure
+      // Cheekbones & ears for real facial structure
       for (const side of [-1, 1]) {
         const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 6), skin);
-        cheek.scale.set(1.1, 0.82, 0.9);
-        cheek.position.set(side * 0.038, -0.014, -0.068);
+        cheek.scale.set(1.08, 0.82, 0.92);
+        cheek.position.set(side * 0.038, -0.014, -0.069);
         group.add(cheek);
 
-        // Ears
         const ear = new THREE.Mesh(geos.earSphere, skin);
         ear.scale.set(0.45, 1.15, 0.72);
         ear.position.set(side * 0.084, -0.008, 0.004);
@@ -393,18 +480,19 @@ export function createSegmentMesh(
         group.add(ear);
       }
 
-      const browRidge = new THREE.Mesh(new THREE.BoxGeometry(0.114, 0.02, 0.036), skin);
-      browRidge.position.set(0, 0.022, -0.08);
+      const browRidge = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.086, 4, 6), skin);
+      browRidge.rotation.z = Math.PI * 0.5;
+      browRidge.position.set(0, 0.022, -0.082);
       group.add(browRidge);
 
-      // Sculpted nose (bridge + tip + nostrils)
-      const noseBridge = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.04, 0.03), skin);
-      noseBridge.position.set(0, -0.006, -0.092);
+      // Sculpted nose (tapered bridge + tip)
+      const noseBridge = new THREE.Mesh(new THREE.CapsuleGeometry(0.0085, 0.032, 4, 6), skin);
+      noseBridge.position.set(0, -0.005, -0.092);
       noseBridge.rotation.x = 0.24;
       group.add(noseBridge);
 
-      const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.013, 8, 6), skin);
-      noseTip.position.set(0, -0.025, -0.104);
+      const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.0125, 8, 6), skin);
+      noseTip.position.set(0, -0.024, -0.104);
       group.add(noseTip);
 
       // Eyes (sclera + colored iris + upper eyelid + focused eyebrow)
@@ -433,12 +521,13 @@ export function createSegmentMesh(
         group.add(brow);
       }
 
-      // Subtle lips / mouth
-      const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.008, 0.014), lipMat);
-      mouth.position.set(0, -0.049, -0.083);
+      // Lips / mouth
+      const mouth = new THREE.Mesh(new THREE.CapsuleGeometry(0.005, 0.026, 4, 6), lipMat);
+      mouth.rotation.z = Math.PI * 0.5;
+      mouth.position.set(0, -0.049, -0.084);
       group.add(mouth);
 
-      // Hair crown & nape locks
+      // Hair crown & rounded nape silhouette
       const hairCap = new THREE.Mesh(
         new THREE.SphereGeometry(0.098, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
         hairMat,
@@ -447,8 +536,9 @@ export function createSegmentMesh(
       hairCap.position.set(0, 0.016, 0.006);
       group.add(hairCap);
 
-      const backHair = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.082, 0.07), hairMat);
-      backHair.position.set(0, -0.028, 0.068);
+      const backHair = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), hairMat);
+      backHair.scale.set(0.95, 0.9, 0.72);
+      backHair.position.set(0, -0.026, 0.068);
       group.add(backHair);
 
       // Facial hair variations
@@ -610,12 +700,12 @@ export function createSegmentMesh(
     }
 
     case 'neck': {
-      // Exposed neck flesh at front + chainmail aventail + steel gorget collar
-      const neckCore = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.054, 0.092, 10), skin);
+      // Tapered anatomical neck + chainmail aventail + steel gorget collar
+      const neckCore = new THREE.Mesh(geos.neckLathe, skin);
       group.add(neckCore);
 
       const aventail = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.056, 0.088, 0.072, 12),
+        new THREE.CylinderGeometry(0.056, 0.09, 0.07, 12),
         chainmail,
       );
       aventail.position.y = -0.012;
@@ -623,7 +713,7 @@ export function createSegmentMesh(
 
       if (appearance.armorTier !== 'light') {
         const gorget = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.062, 0.094, 0.046, 12),
+          new THREE.CylinderGeometry(0.062, 0.096, 0.046, 12),
           steel,
         );
         gorget.position.y = -0.028;
@@ -636,18 +726,25 @@ export function createSegmentMesh(
     }
 
     case 'chest': {
-      // Sculpted quilted gambeson base
+      // Sculpted quilted gambeson base + trapezius/clavicle bridge into shoulders
       const gambeson = new THREE.Mesh(geos.gambesonChest, cloth);
       gambeson.scale.set(1.02, 1.0, 0.68);
       group.add(gambeson);
 
+      const traps = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.056, 0.25, 4, 8),
+        appearance.armorTier === 'light' ? cloth : chainmail,
+      );
+      traps.rotation.z = Math.PI * 0.5;
+      traps.scale.set(0.85, 1, 1.15);
+      traps.position.set(0, 0.112, 0.004);
+      group.add(traps);
+
       if (appearance.armorTier === 'light') {
-        // Reinforced leather brigandine vest + heraldic sash
         const vest = new THREE.Mesh(geos.armoredChest, leather);
         vest.scale.set(1.01, 0.94, 0.69);
         group.add(vest);
       } else {
-        // Articulated steel cuirass with central medial keel ridge & shoulder straps
         const cuirass = new THREE.Mesh(geos.armoredChest, steel);
         cuirass.scale.set(1.04, 0.95, 0.72);
         group.add(cuirass);
@@ -656,7 +753,6 @@ export function createSegmentMesh(
         keel.position.set(0, 0.01, -0.118);
         group.add(keel);
 
-        // Collar rim & shoulder strap buckles
         const collar = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.012, 6, 14), brass);
         collar.rotation.x = Math.PI * 0.5;
         collar.scale.set(1.1, 0.85, 1);
@@ -664,18 +760,22 @@ export function createSegmentMesh(
         group.add(collar);
       }
 
-      // Heraldic surcoat center tabard (front & back) + contrasting trim
-      const tabardFront = new THREE.Mesh(new THREE.BoxGeometry(0.118, 0.25, 0.022), cloth);
-      tabardFront.position.set(0, -0.005, -0.116);
-      const tabardTrim = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.024, 0.024), trimCloth);
-      tabardTrim.position.set(0, -0.118, -0.116);
-      const tabardBack = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.022), cloth);
-      tabardBack.position.set(0, -0.005, 0.112);
+      // Contoured heraldic chest tabard
+      const tabardFront = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.068, 0.25, 10, 1, false, -Math.PI * 0.35, Math.PI * 0.7), cloth);
+      tabardFront.scale.set(1.1, 1, 0.42);
+      tabardFront.position.set(0, -0.005, -0.105);
+      const tabardTrim = new THREE.Mesh(new THREE.BoxGeometry(0.126, 0.022, 0.022), trimCloth);
+      tabardTrim.position.set(0, -0.118, -0.115);
+      const tabardBack = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.07, 0.24, 10, 1, false, Math.PI * 0.65, Math.PI * 0.7), cloth);
+      tabardBack.scale.set(1.1, 1, 0.42);
+      tabardBack.position.set(0, -0.005, 0.1);
       group.add(tabardFront, tabardTrim, tabardBack);
 
-      // Diagonal leather baldric strap across chest
-      const baldric = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.3, 0.238), leather);
-      baldric.rotation.z = 0.54;
+      // Diagonal leather baldric strap wrapping chest cleanly
+      const baldric = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.016, 6, 18), leather);
+      baldric.scale.set(1.12, 1.25, 0.85);
+      baldric.rotation.y = Math.PI * 0.5;
+      baldric.rotation.x = 0.52;
       group.add(baldric);
       break;
     }
@@ -719,7 +819,11 @@ export function createSegmentMesh(
     }
 
     case 'pelvis': {
-      // Chainmail hauberk hem + split heraldic surcoat skirt
+      // Sculpted iliac pelvis + chainmail hauberk hem + heraldic surcoat skirt
+      const pelvisCore = new THREE.Mesh(geos.pelvisLathe, cloth);
+      pelvisCore.scale.set(0.98, 1.0, 0.68);
+      group.add(pelvisCore);
+
       const mailSkirt = new THREE.Mesh(
         new THREE.CylinderGeometry(0.138, 0.156, 0.15, 12),
         chainmail,
@@ -727,19 +831,18 @@ export function createSegmentMesh(
       mailSkirt.scale.set(1.02, 1, 0.72);
       group.add(mailSkirt);
 
-      const surcoatFront = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.17, 0.024), cloth);
+      const surcoatFront = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.165, 0.022), cloth);
       surcoatFront.position.set(0, -0.01, -0.104);
-      const surcoatFrontTrim = new THREE.Mesh(new THREE.BoxGeometry(0.168, 0.022, 0.026), trimCloth);
+      const surcoatFrontTrim = new THREE.Mesh(new THREE.BoxGeometry(0.164, 0.02, 0.024), trimCloth);
       surcoatFrontTrim.position.set(0, -0.085, -0.104);
-      const surcoatBack = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.17, 0.024), cloth);
+      const surcoatBack = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.165, 0.022), cloth);
       surcoatBack.position.set(0, -0.01, 0.104);
       group.add(surcoatFront, surcoatFrontTrim, surcoatBack);
 
-      // Strapped side/front tassets on medium & heavy armor
       if (appearance.armorTier !== 'light') {
         const tassetMat = appearance.armorTier === 'heavy' ? steel : darkIron;
         for (const side of [-1, 1]) {
-          const tasset = new THREE.Mesh(new THREE.BoxGeometry(0.112, 0.135, 0.032), tassetMat);
+          const tasset = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.132, 0.03), tassetMat);
           tasset.position.set(side * 0.095, -0.03, -0.098);
           tasset.rotation.y = -side * 0.18;
           tasset.rotation.x = -0.08;
@@ -757,14 +860,19 @@ export function createSegmentMesh(
       const sleeve = new THREE.Mesh(geos.upperArmLathe, cloth);
       group.add(sleeve);
 
+      // Rounded deltoid joint cap blending upper arm cleanly into shoulder socket
+      const deltoidCap = new THREE.Mesh(geos.jointSphere, cloth);
+      deltoidCap.scale.set(1.12, 1.08, 1.05);
+      deltoidCap.position.y = 0.125;
+      group.add(deltoidCap);
+
       const mailSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.049, 0.045, 0.12, 10), chainmail);
       mailSleeve.position.y = -0.06;
       group.add(mailSleeve);
 
-      // Multi-lame shoulder pauldron + protective rondel
       const pauldronMat = appearance.armorTier === 'light' ? leather : steel;
       const topPauldron = new THREE.Mesh(
-        new THREE.SphereGeometry(0.08, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
+        new THREE.SphereGeometry(0.078, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
         pauldronMat,
       );
       topPauldron.position.set(sideSign * 0.014, 0.106, 0);
@@ -794,9 +902,14 @@ export function createSegmentMesh(
       const arm = new THREE.Mesh(geos.forearmLathe, leather);
       group.add(arm);
 
-      // Contoured steel vambrace bracer + leather straps
+      // Rounded elbow & wrist anatomical blend caps
+      const elbowCap = new THREE.Mesh(geos.jointSphere, cloth);
+      elbowCap.scale.set(0.84, 0.84, 0.84);
+      elbowCap.position.y = 0.132;
+      group.add(elbowCap);
+
       const vambraceMat = appearance.armorTier === 'light' ? leather : steel;
-      const vambrace = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.035, 0.19, 10), vambraceMat);
+      const vambrace = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.034, 0.19, 10), vambraceMat);
       vambrace.position.y = -0.01;
       group.add(vambrace);
 
@@ -806,9 +919,8 @@ export function createSegmentMesh(
         group.add(strap);
       }
 
-      // Winged elbow couter cop
       if (appearance.armorTier !== 'light') {
-        const couter = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), steel);
+        const couter = new THREE.Mesh(new THREE.SphereGeometry(0.046, 10, 8), steel);
         couter.position.set(0, 0.132, 0.018);
         const wing = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.055, 0.055), darkIron);
         wing.position.set(sideSign * 0.044, 0.132, 0);
@@ -819,39 +931,45 @@ export function createSegmentMesh(
 
     case 'handL':
     case 'handR': {
-      const sideSign = partId === 'handL' ? 1 : -1;
+      // In hand local space: +Y = wrist, -Y = fingertips, -Z = palm, +Z = dorsal back.
+      // With palm facing forward (-Z), right thumb sits on +X and left thumb sits on -X.
+      // NOTE: Keep thumb as ONLY direct CapsuleGeometry child on handL/handR for TEST V parity!
+      const sideSign = partId === 'handR' ? 1 : -1;
       const palmMat = appearance.armorTier === 'light' ? leather : darkIron;
       const plateMat = appearance.armorTier === 'light' ? leather : steel;
 
-      // Contoured palm + cuff + armored knuckle plate
-      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.082, 0.044), palmMat);
+      const palm = new THREE.Mesh(geos.palmGeo, palmMat);
       group.add(palm);
 
-      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, 0.038, 10), plateMat);
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.04, 10), plateMat);
       cuff.position.y = 0.046;
       group.add(cuff);
 
-      const knucklePlate = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.026, 0.022), plateMat);
-      knucklePlate.position.set(0, -0.022, 0.018);
+      const knucklePlate = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.064, 8), plateMat);
+      knucklePlate.rotation.z = Math.PI * 0.5;
+      knucklePlate.position.set(0, -0.024, 0.016);
       group.add(knucklePlate);
 
-      // Opposable thumb
-      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.032, 4, 6), plateMat);
-      thumb.position.set(sideSign * 0.036, -0.014, -0.018);
-      thumb.rotation.z = sideSign * 0.5;
-      group.add(thumb);
+      // Opposable thumb on the radial (thumb) side of the palm (direct CapsuleGeometry child)
+      thumbMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.0105, 0.032, 4, 6), plateMat);
+      thumbMesh.position.set(sideSign * 0.036, -0.014, -0.018);
+      thumbMesh.rotation.z = sideSign * 0.5;
+      group.add(thumbMesh);
 
-      // Articulated 4-finger group with realistic staggered finger lengths
+      // Articulated 4-finger group with multi-phalanx rounded capsule segments
       fingersPivot = new THREE.Group();
-      fingersPivot.position.set(0, -0.04, -0.01);
-      const lengths = [0.046, 0.052, 0.048, 0.04];
+      fingersPivot.position.set(0, -0.038, -0.01);
+      const fingerScales = [0.95, 1.08, 1.0, 0.84];
       for (let i = 0; i < 4; i++) {
-        const finger = new THREE.Mesh(
-          new THREE.BoxGeometry(0.013, lengths[i], 0.016),
-          plateMat,
-        );
-        finger.position.set(-0.023 + i * 0.0155, -lengths[i] * 0.5, 0);
-        fingersPivot.add(finger);
+        const lenScale = fingerScales[i];
+        const prox = new THREE.Mesh(geos.fingerSegGeo, plateMat);
+        prox.scale.set(1, lenScale, 1);
+        prox.position.set(sideSign * (0.023 - i * 0.0155), -0.014 * lenScale, 0);
+        const dist = new THREE.Mesh(geos.fingerSegGeo, palmMat);
+        dist.scale.set(0.9, lenScale * 0.85, 0.9);
+        dist.position.set(sideSign * (0.023 - i * 0.0155), -0.034 * lenScale, -0.005);
+        dist.rotation.x = 0.28;
+        fingersPivot.add(prox, dist);
       }
       group.add(fingersPivot);
       break;
@@ -916,31 +1034,33 @@ export function createSegmentMesh(
       const bootMat = leather;
       const sabatonMat = appearance.armorTier === 'heavy' ? steel : darkIron;
 
-      // Sculpted sole + heel + raised instep vamp + tapered medieval toe
-      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.224), darkIron);
+      // Sculpted sole + heel + arched leather/sabaton boot vamp
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.104, 0.022, 0.214), darkIron);
       sole.position.set(0, -0.024, 0);
       group.add(sole);
 
-      const heel = new THREE.Mesh(new THREE.BoxGeometry(0.106, 0.056, 0.095), bootMat);
-      heel.position.set(0, 0.004, 0.058);
+      const heel = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.052, 0.056, 10), bootMat);
+      heel.scale.set(1.02, 1, 1.05);
+      heel.position.set(0, 0.004, 0.06);
       group.add(heel);
 
       const vamp = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.046, 0.054, 0.125, 10),
+        geos.bootVampLathe,
         appearance.armorTier === 'heavy' ? sabatonMat : bootMat,
       );
-      vamp.rotation.x = Math.PI * 0.44;
-      vamp.scale.set(1.06, 1, 0.65);
-      vamp.position.set(0, -0.002, -0.036);
+      vamp.rotation.x = Math.PI * 0.45;
+      vamp.scale.set(1.06, 1, 0.66);
+      vamp.position.set(0, -0.004, -0.026);
       group.add(vamp);
 
-      const toeCap = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), sabatonMat);
-      toeCap.scale.set(1.05, 0.62, 1.15);
+      const toeCap = new THREE.Mesh(new THREE.SphereGeometry(0.046, 10, 8), sabatonMat);
+      toeCap.scale.set(1.02, 0.6, 1.2);
       toeCap.position.set(0, -0.012, -0.088);
       group.add(toeCap);
 
-      const instepStrap = new THREE.Mesh(new THREE.BoxGeometry(0.112, 0.016, 0.034), leather);
-      instepStrap.position.set(0, 0.022, 0.004);
+      const instepStrap = new THREE.Mesh(new THREE.TorusGeometry(0.054, 0.009, 6, 12), leather);
+      instepStrap.scale.set(1.04, 0.72, 1);
+      instepStrap.position.set(0, 0.014, 0.008);
       group.add(instepStrap);
       break;
     }
@@ -953,5 +1073,5 @@ export function createSegmentMesh(
     }
   });
 
-  return { group, fingersPivot, flashMaterials };
+  return { group, fingersPivot, thumbMesh, flashMaterials };
 }

@@ -423,3 +423,130 @@ function makeSkinTex(aniso: number): THREE.CanvasTexture {
   }
   return configureTex(c, aniso, true, 1, 1);
 }
+
+export interface DummyTextureSet {
+  strawColor: THREE.CanvasTexture;
+  strawRoughness: THREE.CanvasTexture;
+  ropeColor: THREE.CanvasTexture;
+}
+
+let cachedDummyTextures: DummyTextureSet | null = null;
+
+export function getDummyTextures(maxAnisotropy = 4): DummyTextureSet | null {
+  if (typeof document === 'undefined') return null;
+  if (cachedDummyTextures) return cachedDummyTextures;
+
+  const aniso = Math.min(8, Math.max(1, maxAnisotropy));
+  cachedDummyTextures = {
+    strawColor: makeStrawColorTex(aniso),
+    strawRoughness: makeStrawRoughnessTex(aniso),
+    ropeColor: makeRopeColorTex(aniso),
+  };
+  return cachedDummyTextures;
+}
+
+function makeStrawColorTex(aniso: number): THREE.CanvasTexture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const rand = seededNoise(99241);
+
+  ctx.fillStyle = '#a88442';
+  ctx.fillRect(0, 0, size, size);
+
+  // Dense vertical & slightly fanned bundled straw stalks
+  for (let i = 0; i < 950; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 26 + rand() * 68;
+    const tilt = (rand() - 0.5) * 9;
+    const bright = rand();
+    ctx.strokeStyle =
+      bright > 0.65
+        ? 'rgba(232, 202, 122, 0.72)'
+        : bright > 0.28
+          ? 'rgba(184, 146, 74, 0.68)'
+          : 'rgba(96, 70, 30, 0.58)';
+    ctx.lineWidth = 1.1 + rand() * 1.9;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + tilt, y + len);
+    ctx.stroke();
+
+    // Wrap top/bottom seam seamlessly
+    if (y + len > size) {
+      ctx.beginPath();
+      ctx.moveTo(x, y - size);
+      ctx.lineTo(x + tilt, y + len - size);
+      ctx.stroke();
+    }
+  }
+
+  // Subtle horizontal cinch shadow bands
+  for (const yBand of [48, 128, 208]) {
+    ctx.fillStyle = 'rgba(54, 38, 16, 0.22)';
+    ctx.fillRect(0, yBand, size, 6);
+  }
+
+  return configureTex(c, aniso, true, 2, 1);
+}
+
+function makeStrawRoughnessTex(aniso: number): THREE.CanvasTexture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const rand = seededNoise(99247);
+
+  ctx.fillStyle = '#dcdcdc';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 550; i++) {
+    const shade = 150 + Math.floor(rand() * 95);
+    ctx.strokeStyle = `rgb(${shade},${shade},${shade})`;
+    ctx.lineWidth = 1.4 + rand() * 1.6;
+    const x = rand() * size;
+    const y = rand() * size;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (rand() - 0.5) * 6, y + 24 + rand() * 45);
+    ctx.stroke();
+  }
+  return configureTex(c, aniso, false, 2, 1);
+}
+
+function makeRopeColorTex(aniso: number): THREE.CanvasTexture {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const rand = seededNoise(31337);
+
+  ctx.fillStyle = '#7b613c';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let i = -size; i < size * 2; i += 10) {
+    ctx.strokeStyle = 'rgba(210, 178, 122, 0.52)';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + size * 0.5, size);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(48, 34, 18, 0.52)';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(i + 4, 0);
+    ctx.lineTo(i + 4 + size * 0.5, size);
+    ctx.stroke();
+  }
+
+  for (let i = 0; i < 240; i++) {
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(235,205,155,0.12)' : 'rgba(35,22,10,0.16)';
+    ctx.fillRect(rand() * size, rand() * size, 2, 2);
+  }
+  return configureTex(c, aniso, true, 4, 1);
+}

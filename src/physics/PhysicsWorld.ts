@@ -72,6 +72,7 @@ export class PhysicsWorld {
   private accumulator = 0;
   private colliderMeta = new Map<number, ColliderMetadata>();
   private interpolated = new Map<number, InterpolatedBodyRecord>();
+  private controlStepHook: ((dt: number) => void) | null = null;
 
   public lastStepDurationMs = 0;
 
@@ -89,6 +90,22 @@ export class PhysicsWorld {
     this.maxSubsteps = substeps;
     this.world.timestep = this.fixedDt / substeps;
     this.world.numSolverIterations = solverIterations;
+  }
+
+  setSolverConfig(solverIterations: number, internalPgsIterations = 1): void {
+    this.world.numSolverIterations = Math.max(1, Math.round(solverIterations));
+    this.world.numInternalPgsIterations = Math.max(1, Math.round(internalPgsIterations));
+  }
+
+  getSolverConfig(): { solverIterations: number; internalPgsIterations: number } {
+    return {
+      solverIterations: this.world.numSolverIterations,
+      internalPgsIterations: this.world.numInternalPgsIterations,
+    };
+  }
+
+  setControlStepHook(hook: ((dt: number) => void) | null): void {
+    this.controlStepHook = hook;
   }
 
   registerColliderMeta(handle: number, meta: ColliderMetadata): void {
@@ -160,6 +177,7 @@ export class PhysicsWorld {
 
       for (let s = 0; s < this.maxSubsteps; s++) {
         onFixedStep(subDt);
+        this.controlStepHook?.(subDt);
         this.world.step(this.eventQueue);
         onPostPhysicsStep(subDt);
       }
@@ -201,6 +219,7 @@ export class PhysicsWorld {
   }
 
   dispose(): void {
+    this.controlStepHook = null;
     this.interpolated.clear();
     this.colliderMeta.clear();
     this.eventQueue.free();

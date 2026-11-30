@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import { X, CheckCircle2, AlertCircle, Activity } from 'lucide-react';
-import type { GameSettings, QualityPreset } from '../core/types';
+import type {
+  CameraLookMode,
+  GameSettings,
+  MobileCameraMode,
+  MobileLayoutMode,
+  QualityPreset,
+} from '../core/types';
 import { runPhysicsVerificationSuite, type PhysicsTestCaseResult } from '../tests/PhysicsVerification';
 
 interface SettingsModalProps {
@@ -67,6 +73,195 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
+          {/* Control & Camera Responsiveness */}
+          <div className="bg-[#1c1714] border border-[#382d23] rounded px-3 py-3 flex flex-col gap-3">
+            <div className="text-xs uppercase tracking-wider text-[#c89b3c] font-semibold">
+              Weapon &amp; Camera Controls
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-[#e7dec8]">Mouse Weapon Sensitivity</span>
+                <span className="tabular-nums text-[#c89b3c]">
+                  {settings.weaponSensitivity.toFixed(1)}x
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.4}
+                max={2.2}
+                step={0.1}
+                value={settings.weaponSensitivity}
+                onChange={(e) =>
+                  onChange({ ...settings, weaponSensitivity: parseFloat(e.target.value) })
+                }
+                className="w-full accent-[#c89b3c]"
+              />
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-[#e7dec8]">Weapon Smoothing</span>
+                <span className="tabular-nums text-[#c89b3c]">
+                  {Math.round(settings.weaponSmoothing * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={0.85}
+                step={0.05}
+                value={settings.weaponSmoothing}
+                onChange={(e) =>
+                  onChange({ ...settings, weaponSmoothing: parseFloat(e.target.value) })
+                }
+                className="w-full accent-[#c89b3c]"
+              />
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-[#e7dec8]">Camera Sensitivity</span>
+                <span className="tabular-nums text-[#c89b3c]">
+                  {settings.cameraSensitivity.toFixed(1)}x
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.4}
+                max={2.2}
+                step={0.1}
+                value={settings.cameraSensitivity}
+                onChange={(e) =>
+                  onChange({ ...settings, cameraSensitivity: parseFloat(e.target.value) })
+                }
+                className="w-full accent-[#c89b3c]"
+              />
+            </div>
+
+            <div>
+              <div className="text-[11px] text-[#a69882] mb-1.5">Desktop Camera Orbit Mode</div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'hold_rmb', label: 'Hold RMB' },
+                    { id: 'toggle_c', label: 'Toggle C' },
+                    { id: 'free_cursor', label: 'Free Cursor' },
+                  ] as Array<{ id: CameraLookMode; label: string }>
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    onClick={() => onChange({ ...settings, cameraMode: m.id })}
+                    className={`py-1.5 rounded text-xs font-semibold border cursor-pointer ${
+                      settings.cameraMode === m.id
+                        ? 'bg-[#2e241b] border-[#c89b3c] text-[#f2e8d5]'
+                        : 'bg-[#14100e] border-[#382d23] text-[#9b8d77]'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Mobile Touch Tuning */}
+          <div className="bg-[#1c1714] border border-[#382d23] rounded px-3 py-3 flex flex-col gap-3">
+            <div className="text-xs uppercase tracking-wider text-[#c89b3c] font-semibold">
+              Mobile Touch Controls
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-[#e7dec8]">Mobile Weapon Sensitivity</span>
+                <span className="tabular-nums text-[#c89b3c]">
+                  {settings.mobileWeaponSensitivity.toFixed(1)}x
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.4}
+                max={2.2}
+                step={0.1}
+                value={settings.mobileWeaponSensitivity}
+                onChange={(e) =>
+                  onChange({ ...settings, mobileWeaponSensitivity: parseFloat(e.target.value) })
+                }
+                className="w-full accent-[#c89b3c]"
+              />
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-[#e7dec8]">Mobile Joystick Sensitivity</span>
+                <span className="tabular-nums text-[#c89b3c]">
+                  {settings.mobileJoystickSensitivity.toFixed(1)}x
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.6}
+                max={1.6}
+                step={0.1}
+                value={settings.mobileJoystickSensitivity}
+                onChange={(e) =>
+                  onChange({ ...settings, mobileJoystickSensitivity: parseFloat(e.target.value) })
+                }
+                className="w-full accent-[#c89b3c]"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <div className="text-[11px] text-[#a69882] mb-1">Mobile Camera</div>
+                <div className="flex gap-1.5">
+                  {(
+                    [
+                      { id: 'touch_pad', label: 'Top Strip' },
+                      { id: 'toggle', label: 'Cam Button' },
+                    ] as Array<{ id: MobileCameraMode; label: string }>
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      onClick={() => onChange({ ...settings, mobileCameraMode: m.id })}
+                      className={`flex-1 py-1 rounded text-xs font-semibold border cursor-pointer ${
+                        settings.mobileCameraMode === m.id
+                          ? 'bg-[#2e241b] border-[#c89b3c] text-[#f2e8d5]'
+                          : 'bg-[#14100e] border-[#382d23] text-[#9b8d77]'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[11px] text-[#a69882] mb-1">Mobile Layout</div>
+                <div className="flex gap-1.5">
+                  {(
+                    [
+                      { id: 'standard', label: 'Standard' },
+                      { id: 'compact', label: 'Compact' },
+                    ] as Array<{ id: MobileLayoutMode; label: string }>
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      onClick={() => onChange({ ...settings, mobileLayout: m.id })}
+                      className={`flex-1 py-1 rounded text-xs font-semibold border cursor-pointer ${
+                        settings.mobileLayout === m.id
+                          ? 'bg-[#2e241b] border-[#c89b3c] text-[#f2e8d5]'
+                          : 'bg-[#14100e] border-[#382d23] text-[#9b8d77]'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* Toggles */}
           <div className="grid grid-cols-2 gap-3">
             <label className="flex items-center justify-between bg-[#1c1714] border border-[#382d23] rounded px-3 py-2 cursor-pointer">
@@ -75,6 +270,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="checkbox"
                 checked={settings.shadows}
                 onChange={(e) => onChange({ ...settings, shadows: e.target.checked })}
+                className="accent-[#c89b3c]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between bg-[#1c1714] border border-[#382d23] rounded px-3 py-2 cursor-pointer">
+              <span className="text-xs text-[#e7dec8]">Invert Camera Y</span>
+              <input
+                type="checkbox"
+                checked={settings.invertY}
+                onChange={(e) => onChange({ ...settings, invertY: e.target.checked })}
                 className="accent-[#c89b3c]"
               />
             </label>
@@ -151,47 +356,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          {/* Sliders */}
-          <div className="bg-[#1c1714] border border-[#382d23] rounded px-3 py-2.5 flex flex-col gap-3">
-            <div>
-              <div className="flex justify-between text-xs mb-1">
-                <span className="text-[#e7dec8]">Mouse / Touch Sensitivity</span>
-                <span className="tabular-nums text-[#c89b3c]">
-                  {settings.mouseSensitivity.toFixed(1)}x
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0.4}
-                max={2.2}
-                step={0.1}
-                value={settings.mouseSensitivity}
-                onChange={(e) =>
-                  onChange({ ...settings, mouseSensitivity: parseFloat(e.target.value) })
-                }
-                className="w-full accent-[#c89b3c]"
-              />
+          {/* Audio Volume */}
+          <div className="bg-[#1c1714] border border-[#382d23] rounded px-3 py-2.5">
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-[#e7dec8]">Master Audio Volume</span>
+              <span className="tabular-nums text-[#c89b3c]">
+                {Math.round(settings.masterVolume * 100)}%
+              </span>
             </div>
-
-            <div>
-              <div className="flex justify-between text-xs mb-1">
-                <span className="text-[#e7dec8]">Master Audio Volume</span>
-                <span className="tabular-nums text-[#c89b3c]">
-                  {Math.round(settings.masterVolume * 100)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={settings.masterVolume}
-                onChange={(e) =>
-                  onChange({ ...settings, masterVolume: parseFloat(e.target.value) })
-                }
-                className="w-full accent-[#c89b3c]"
-              />
-            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={settings.masterVolume}
+              onChange={(e) =>
+                onChange({ ...settings, masterVolume: parseFloat(e.target.value) })
+              }
+              className="w-full accent-[#c89b3c]"
+            />
           </div>
 
           {/* Live Physics Verification Diagnostics */}

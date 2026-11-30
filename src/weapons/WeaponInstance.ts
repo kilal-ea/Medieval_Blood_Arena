@@ -8,7 +8,7 @@ import {
   makeCollisionGroups,
   type PhysicsWorld,
 } from '../physics/PhysicsWorld';
-import type { HandSide, WeaponType } from '../core/types';
+import type { HandSide, SurfaceMaterial, WeaponType } from '../core/types';
 import { WEAPON_CATALOG, type WeaponSpec } from './WeaponCatalog';
 import { buildWeaponMesh } from './WeaponFactory';
 
@@ -40,6 +40,10 @@ export class WeaponInstance {
   public readonly sweetSpotVelocity = new THREE.Vector3();
   public readonly edgeWorldDir = new THREE.Vector3(1, 0, 0);
   public readonly thrustAxisWorld = new THREE.Vector3(0, 1, 0);
+
+  public isEmbedded = false;
+  public embeddedMaterial: SurfaceMaterial | null = null;
+  public reEmbedCooldown = 0;
 
   private hasPrevSweet = false;
 
@@ -102,6 +106,8 @@ export class WeaponInstance {
         kind: 'shield',
         weaponId: this.id,
         weaponType: this.type,
+        material: 'shield',
+        penetrable: false,
       });
     } else {
       // Handle collider (lightweight mass at grip)
@@ -117,6 +123,8 @@ export class WeaponInstance {
         weaponId: this.id,
         weaponType: this.type,
         isBladeEdge: false,
+        material: 'metal',
+        penetrable: false,
       });
 
       // Blade / striking head collider
@@ -143,6 +151,8 @@ export class WeaponInstance {
         weaponType: this.type,
         isBladeEdge: true,
         isBladeTip: true,
+        material: 'metal',
+        penetrable: false,
       });
     }
 
@@ -224,6 +234,9 @@ export class WeaponInstance {
   }
 
   public updateKinematics(dt: number): void {
+    if (this.reEmbedCooldown > 0) {
+      this.reEmbedCooldown = Math.max(0, this.reEmbedCooldown - dt);
+    }
     const p = this.body.translation();
     const r = this.body.rotation();
     _pos.set(p.x, p.y, p.z);

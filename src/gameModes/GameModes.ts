@@ -16,7 +16,7 @@ export interface OpponentLoadout {
 export interface ModeRules {
   id: GameModeId;
   title: string;
-  arenaKind: 'training' | 'colosseum';
+  arenaKind: 'free_training' | 'training' | 'colosseum';
   getInitialOpponents: (quality: QualityPreset) => OpponentLoadout[];
   getSurvivalWaveOpponent: (wave: number) => OpponentLoadout;
 }
@@ -108,16 +108,26 @@ export function createModeRules(mode: GameModeId): ModeRules {
   return {
     id: mode,
     title:
-      mode === 'training'
-        ? 'Training Yard'
-        : mode === 'duel'
-          ? 'Honor Duel'
-          : mode === 'survival'
-            ? 'Endless Survival'
-            : 'Grand Melee Arena',
-    arenaKind: mode === 'training' ? 'training' : 'colosseum',
+      mode === 'free_training'
+        ? 'Free Training'
+        : mode === 'training'
+          ? 'Training Yard'
+          : mode === 'duel'
+            ? 'Honor Duel'
+            : mode === 'survival'
+              ? 'Endless Survival'
+              : 'Grand Melee Arena',
+    arenaKind:
+      mode === 'free_training'
+        ? 'free_training'
+        : mode === 'training'
+          ? 'training'
+          : 'colosseum',
 
     getInitialOpponents(quality: QualityPreset): OpponentLoadout[] {
+      if (mode === 'free_training') {
+        return [];
+      }
       if (mode === 'training') {
         return [
           {

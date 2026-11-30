@@ -6,7 +6,8 @@ const _desiredLook = new THREE.Vector3();
 export class ThirdPersonCamera {
   public yaw = 0;
   public pitch = 0.24;
-  public distance = 3.55;
+  public distance = 3.35;
+  public heightOffset = 1.58;
 
   private currentPos = new THREE.Vector3(0, 2.5, 4.5);
   private currentLook = new THREE.Vector3(0, 1.2, 0);
@@ -21,7 +22,7 @@ export class ThirdPersonCamera {
     const cosY = Math.cos(this.yaw);
     this.currentPos.set(
       targetPos.x + sinY * this.distance,
-      targetPos.y + 1.35 + Math.sin(this.pitch) * this.distance * 0.5,
+      targetPos.y + this.heightOffset * 0.85 + Math.sin(this.pitch) * this.distance * 0.5,
       targetPos.z + cosY * this.distance,
     );
     this.currentLook.set(targetPos.x, targetPos.y + 0.45, targetPos.z);
@@ -31,7 +32,7 @@ export class ThirdPersonCamera {
 
   public addInputDelta(yawDelta: number, pitchDelta: number): void {
     this.yaw += yawDelta;
-    this.pitch = THREE.MathUtils.clamp(this.pitch - pitchDelta, -0.25, 1.05);
+    this.pitch = THREE.MathUtils.clamp(this.pitch - pitchDelta, -0.32, 0.98);
   }
 
   public updateTitleOrbit(dt: number): void {
@@ -56,9 +57,10 @@ export class ThirdPersonCamera {
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
     const horizDist = Math.cos(this.pitch * 0.65) * this.distance;
-    const vertOffset = 0.85 + Math.sin(this.pitch) * this.distance * 0.75;
+    const vertOffset =
+      Math.max(0.45, this.heightOffset - 0.72) + Math.sin(this.pitch) * this.distance * 0.72;
 
-    // Slight right-shoulder offset for clear view of weapon & opponent
+    // Slight right-shoulder offset for clear sightline of weapon & target
     const shoulderOffsetX = cosY * 0.34;
     const shoulderOffsetZ = -sinY * 0.34;
 
@@ -68,7 +70,7 @@ export class ThirdPersonCamera {
       playerPelvisPos.z + cosY * horizDist + shoulderOffsetZ,
     );
 
-    // Keep camera inside arena radius so walls never occlude player
+    // Keep camera inside arena radius so perimeter walls never occlude player
     const radialDist = Math.hypot(_desiredPos.x, _desiredPos.z);
     if (radialDist > 13.8) {
       const scale = 13.8 / radialDist;
@@ -78,17 +80,17 @@ export class ThirdPersonCamera {
 
     _desiredLook.set(
       playerPelvisPos.x - sinY * 1.4,
-      playerPelvisPos.y + 0.42 - this.pitch * 0.4,
+      playerPelvisPos.y + 0.44 - this.pitch * 0.36,
       playerPelvisPos.z - cosY * 1.4,
     );
 
-    this.currentPos.x = THREE.MathUtils.damp(this.currentPos.x, _desiredPos.x, 12, dt);
-    this.currentPos.y = THREE.MathUtils.damp(this.currentPos.y, _desiredPos.y, 12, dt);
-    this.currentPos.z = THREE.MathUtils.damp(this.currentPos.z, _desiredPos.z, 12, dt);
+    this.currentPos.x = THREE.MathUtils.damp(this.currentPos.x, _desiredPos.x, 12.5, dt);
+    this.currentPos.y = THREE.MathUtils.damp(this.currentPos.y, _desiredPos.y, 12.5, dt);
+    this.currentPos.z = THREE.MathUtils.damp(this.currentPos.z, _desiredPos.z, 12.5, dt);
 
-    this.currentLook.x = THREE.MathUtils.damp(this.currentLook.x, _desiredLook.x, 16, dt);
-    this.currentLook.y = THREE.MathUtils.damp(this.currentLook.y, _desiredLook.y, 16, dt);
-    this.currentLook.z = THREE.MathUtils.damp(this.currentLook.z, _desiredLook.z, 16, dt);
+    this.currentLook.x = THREE.MathUtils.damp(this.currentLook.x, _desiredLook.x, 16.5, dt);
+    this.currentLook.y = THREE.MathUtils.damp(this.currentLook.y, _desiredLook.y, 16.5, dt);
+    this.currentLook.z = THREE.MathUtils.damp(this.currentLook.z, _desiredLook.z, 16.5, dt);
 
     this.camera.position.copy(this.currentPos);
     if (shakeIntensity > 0.005) {

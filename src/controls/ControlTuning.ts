@@ -1,196 +1,278 @@
+import type { GameSettings, KeyBindings } from '../core/types';
+
+export const DEFAULT_KEY_BINDINGS: KeyBindings = {
+  moveForward: 'KeyW',
+  moveBackward: 'KeyS',
+  moveLeft: 'KeyA',
+  moveRight: 'KeyD',
+  dodge: 'ShiftLeft',
+  jump: 'Space',
+  shieldGuard: 'KeyQ',
+  cameraToggle: 'KeyC',
+  leftHand: 'KeyG',
+  rightHand: 'KeyE',
+  switchHand: 'KeyF',
+  dualHand: 'KeyX',
+  recover: 'KeyR',
+  pause: 'Tab',
+};
+
+export const DEFAULT_SETTINGS: GameSettings = {
+  quality: 'medium',
+  shadows: true,
+  physicsSubsteps: 1,
+  physicsHz: 60,
+  reducedParticles: false,
+  mouseSensitivity: 1.0,
+  weaponSensitivity: 1.0,
+  weaponSmoothing: 0.32,
+  cameraSensitivity: 1.0,
+  cameraMode: 'hold_rmb',
+  mobileWeaponSensitivity: 1.0,
+  mobileJoystickSensitivity: 1.0,
+  mobileCameraMode: 'touch_pad',
+  mobileLayout: 'standard',
+  invertY: false,
+  cameraDistance: 3.35,
+  cameraHeight: 1.58,
+  masterVolume: 0.75,
+  muted: false,
+  showTelemetry: false,
+  keyBindings: { ...DEFAULT_KEY_BINDINGS },
+};
+
+const SETTINGS_STORAGE_KEY = 'medieval_blood_arena_settings_v1';
+
+export function loadSavedSettings(): GameSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS, keyBindings: { ...DEFAULT_KEY_BINDINGS } };
+    const parsed = JSON.parse(raw) as Partial<GameSettings> & {
+      keyBindings?: Partial<KeyBindings>;
+    };
+    const mergedBindings: KeyBindings = {
+      ...DEFAULT_KEY_BINDINGS,
+      ...(parsed.keyBindings ?? {}),
+    };
+    // Migrate legacy KeyQ leftHand binding so Q cleanly activates Shield Guard
+    if (!parsed.keyBindings?.shieldGuard && parsed.keyBindings?.leftHand === 'KeyQ') {
+      mergedBindings.shieldGuard = 'KeyQ';
+      mergedBindings.leftHand = DEFAULT_KEY_BINDINGS.leftHand;
+    }
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      weaponSensitivity:
+        parsed.weaponSensitivity ?? parsed.mouseSensitivity ?? DEFAULT_SETTINGS.weaponSensitivity,
+      keyBindings: mergedBindings,
+    };
+  } catch {
+    return { ...DEFAULT_SETTINGS, keyBindings: { ...DEFAULT_KEY_BINDINGS } };
+  }
+}
+
+export function saveSettings(settings: GameSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+export interface ControlFeatureFlags {
+  jointSpacePD: boolean;
+  chestFrameArmIK: boolean;
+  twoHandedGrip: boolean;
+  virtualForceLocomotion: boolean;
+  recoverySteps: boolean;
+  stagedGetUp: boolean;
+  unarmedHands: boolean;
+  idleLayer: boolean;
+  legacyLocomotion: boolean;
+  legacyQuickActions: boolean;
+  debugOverlay: boolean;
+  locomotionAssist: number;
+}
+
+export const DEFAULT_FEATURE_FLAGS: Readonly<ControlFeatureFlags> = {
+  jointSpacePD: true,
+  chestFrameArmIK: true,
+  twoHandedGrip: true,
+  virtualForceLocomotion: true,
+  recoverySteps: true,
+  stagedGetUp: true,
+  unarmedHands: true,
+  idleLayer: true,
+  legacyLocomotion: false,
+  legacyQuickActions: false,
+  debugOverlay: false,
+  locomotionAssist: 0.20,
+};
+
+export function resetControlFeatures(overrides?: Partial<ControlFeatureFlags>): ControlFeatureFlags {
+  Object.assign(CONTROL_TUNING.features, DEFAULT_FEATURE_FLAGS, overrides ?? {});
+  return CONTROL_TUNING.features;
+}
+
 /**
- * Centralized gameplay & physics control tuning for Medieval Blood Arena.
- * All angular values are in radians, distances in meters, speeds in m/s, forces in N, torques in N*m.
+ * Centralized physics & control tuning for locomotion, body rotation,
+ * direct weapon manipulation, combat stances, camera behavior, and physical dodges.
  */
 export const CONTROL_TUNING = {
+  features: { ...DEFAULT_FEATURE_FLAGS } as ControlFeatureFlags,
   locomotion: {
-    /** Steady walking speed at moderate pace / precision mode (m/s) */
-    walkSpeed: 2.65,
-    /** Full combat running pace when holding directional keys (m/s) */
-    runSpeed: 3.75,
-    /** Speed multiplier while holding guard / shield raise */
-    guardSpeedFactor: 0.74,
-    /** Speed multiplier when holding weapon-focus modifier (Alt / V) for careful footwork */
-    precisionWalkFactor: 0.68,
-    /** Smooth horizontal acceleration from idle into stride (m/s^2) */
-    acceleration: 15.0,
-    /** Smooth horizontal deceleration when releasing movement (m/s^2) */
-    deceleration: 26.0,
-    /** Extra responsiveness when reversing or redirecting WASD movement (m/s^2) */
-    directionChangeAccel: 24.0,
-    /** Nominal horizontal stride distance per step cycle (m) */
-    stepLength: 0.68,
-    /** Minimum and maximum stride cadence in full L+R stride cycles/sec */
-    stepFrequencyMin: 0.95,
-    stepFrequencyMax: 1.38,
-    /** Peak swing foot vertical clearance lift via knee/ankle flexion (m equivalent) */
-    stepHeight: 0.135,
-    /** Fraction of cycle each foot spends planted in stance vs lifted in swing */
-    stanceDurationRatio: 0.56,
-    swingDurationRatio: 0.44,
-    /** Vertical foot height threshold considered in ground contact (m) */
-    groundContactThreshold: 0.115,
-    /** Balance stabilization multiplier during active weight transfer */
-    balanceAssistGain: 1.15,
-    /** Pelvis horizontal velocity assist tracking rate (1/s) */
-    pelvisFollowRate: 13.5,
-    /** Abdomen & chest horizontal velocity assist tracking rate (1/s) */
-    torsoFollowRate: 11.8,
-    /** Swing-leg momentum assist rate (smoothly weighted by swing phase) */
-    swingLegFollowRate: 11.2,
-    /** Effective upper-body mass supported by leg vertical extensor controller (kg) */
-    verticalSupportMass: 68.0,
-    /** Steady gravity feed-forward upward force on pelvis when grounded (N) */
-    verticalFeedforwardN: 542.0,
-    /** Standing combat-ready (bent-knee) & walking target pelvis height (m) */
-    idlePelvisHeight: 0.882,
+    walkSpeed: 2.3,
+    runSpeed: 4.15,
+    acceleration: 14.5,
+    deceleration: 17.5,
+    directionChangeAccel: 21.5,
+    strideLength: 0.92,
+    stepHeight: 0.145,
+    stepFrequencyMin: 1.15,
+    stepFrequencyMax: 2.1,
+    idlePelvisHeight: 0.87,
     walkPelvisHeight: 0.892,
-    /** Resting stance micro-creep anchor gain & speed clamp */
-    idleAnchorGain: 2.8,
-    idleAnchorMaxSpeed: 0.32,
-    /** Per-foot dynamic friction states (stance grips ground; swing clears smoothly) */
+    verticalSupportMass: 68,
+    verticalFeedforwardN: 540,
+    pelvisFollowRate: 13.8,
+    torsoFollowRate: 12.2,
+    swingLegFollowRate: 11.4,
+    balanceAssistGain: 1.15,
+    guardSpeedFactor: 0.64,
+    precisionWalkFactor: 0.61,
     footFrictionIdle: 1.35,
-    footFrictionStance: 0.06,
-    footFrictionSwing: 0.015,
-    footFrictionTurn: 0.08,
-    footFrictionStagger: 0.02,
-    footFrictionRagdoll: 0.65,
+    footFrictionStance: 1.3,
+    footFrictionSwing: 0.04,
+    footFrictionTurn: 0.52,
+    footFrictionStagger: 0.25,
+    footFrictionRagdoll: 0.48,
+    footFrictionDodge: 0.12,
+    groundContactThreshold: 0.19,
+    idleAnchorGain: 5.5,
+    idleAnchorMaxSpeed: 0.55,
+    dodgeImpulse: 56,
+    dodgeChestImpulse: 38,
+    dodgeHopImpulse: 11,
+    dodgeStaminaCost: 18,
+    dodgeCooldown: 0.72,
+    dodgeFrictionWindow: 0.22,
   },
-
   rotation: {
-    /** Smooth proportional yaw tracking responsiveness (1/s) */
-    turnResponsiveness: 13.0,
-    /** Maximum angular turning rate so 90°/180° turns stay fluid without snapping (rad/s) */
-    maxTurnSpeed: 10.2,
-    /** Subtle alignment of pelvis toward travel direction while strafing (0..1) */
-    walkTurnBlend: 0.16,
-    /** Extra rotational damping factor applied to torso/pelvis during turns */
-    bodyRotationDamping: 1.12,
-    /** Maximum allowed yaw twist offset between pelvis and chest (rad) */
+    turnResponsiveness: 14.0,
+    maxTurnSpeed: 9.5,
+    bodyRotationDamping: 0.96,
+    walkTurnBlend: 0.08,
     maxSpineTwistRad: 0.44,
-    /** Head/neck lead factor toward incoming target yaw */
-    headLeadFactor: 0.36,
-    /** Torso follow factor toward active right-arm weapon angle (rad) */
-    torsoWeaponFollowRad: 0.18,
+    headLeadFactor: 0.48,
+    torsoWeaponFollowRad: 0.24,
+    freeLookBodyHoldDelay: 0.15,
   },
-
   weapon: {
-    /** Frame-rate-independent exponential smoothing cutoff for chest-local hand target (Hz) */
-    handPosFilterHz: 26.0,
-    /** Frame-rate-independent exponential smoothing cutoff for hand/wrist orientation (Hz) */
-    handRotFilterHz: 24.0,
-    /** Smooth ready / free-manipulation hand position spring stiffness (N/m) */
-    handPosStiffnessIdle: 245.0,
-    /** Smooth ready / free-manipulation hand linear damping (N*s/m) */
-    handPosDampingIdle: 18.5,
-    /** Maximum continuous hand reaction force during smooth manipulation (N) */
-    handPosMaxForceIdle: 108.0,
-    /** Attack / fast-swing hand position spring stiffness (N/m) */
-    handPosStiffnessAttack: 485.0,
-    /** Attack / fast-swing hand linear damping (N*s/m) */
-    handPosDampingAttack: 25.0,
-    /** Maximum continuous hand force during full attacks (N) */
-    handPosMaxForceAttack: 192.0,
-    /** Smooth wrist / hand orientation PD stiffness (N*m/rad) */
-    handRotStiffness: 40.0,
-    /** Smooth wrist / hand angular damping (N*m*s/rad) */
-    handRotDamping: 2.35,
-    /** Maximum wrist torque during normal handling (N*m) */
-    handRotMaxTorque: 40.0,
-    /** Attack / active-cut wrist PD stiffness (N*m/rad) */
-    wristAttackStiffness: 52.0,
-    /** Attack / active-cut wrist damping (N*m*s/rad) */
-    wristAttackDamping: 2.45,
-    /** Maximum wrist torque during intentional fast attacks (N*m) */
-    wristAttackMaxTorque: 48.0,
-    /** Analytical 2-bone IK shoulder tracking gains */
-    shoulderIkKp: 38.0,
-    shoulderIkKd: 1.48,
-    shoulderIkMaxTorque: 50.0,
-    /** Analytical 2-bone IK elbow tracking gains */
-    elbowIkKp: 30.0,
-    elbowIkKd: 1.22,
-    elbowIkMaxTorque: 40.0,
-    /** Max chest-local hand target speed during normal handling vs active attack (m/s) */
-    maxHandSpeedNormal: 5.2,
-    maxHandSpeedAttack: 10.5,
-    /** Soft cap on weapon/hand angular velocity to prevent physics energy spikes (rad/s) */
-    maxWeaponAngVel: 21.5,
-    /** Automatic blade-edge alignment blend during fast sweeps (0..1) */
-    swingEdgeLeadBlend: 0.74,
-    /** Anatomical arm reach limits from shoulder joint (m) — keeps elbow out of 180° lock */
-    minArmReach: 0.22,
-    maxArmReach: 0.54,
+    // Coordinated Shoulder -> UpperArm -> Elbow -> Forearm -> Wrist -> Weapon physical chain
+    handPosStiffnessBase: 345,
+    handPosStiffnessDynamic: 515,
+    handPosDampingBase: 27,
+    handPosDampingDynamic: 32,
+    handPosMaxForceBase: 146,
+    handPosMaxForceDynamic: 188,
+    handRotStiffnessBase: 46,
+    handRotDampingBase: 2.85,
+    handRotMaxTorqueBase: 46,
+    wristDynamicStiffness: 70,
+    wristDynamicDamping: 3.35,
+    wristDynamicMaxTorque: 66,
+    shoulderIkKp: 50,
+    shoulderIkKd: 3.1,
+    shoulderIkMaxTorque: 56,
+    elbowIkKp: 38,
+    elbowIkKd: 2.35,
+    elbowIkMaxTorque: 42,
     upperArmLength: 0.29,
     forearmLength: 0.28,
-    /** Weapon-specific chest-local combat-ready guard presets (pos=[right,up,fwd], dir=[right,up,fwd], roll) */
+    minArmReach: 0.23,
+    maxArmReach: 0.545,
+    handPosFilterHz: 40,
+    handRotFilterHz: 34,
+    maxHandSpeedNormal: 7.8,
+    maxHandSpeedDynamic: 12.2,
+    maxWeaponAngVel: 25,
+    swingEdgeLeadBlend: 0.42,
+    wristMaxFlexRad: 1.55,
+    forearmMaxTwistRad: 1.58,
+    shoulderRollCoupling: 0.18,
+    weaponInertiaFilterGain: 0.14,
+    maxBehindShoulderZ: 0.125,
+    minSpineRearLateralX: 0.21,
+    headClearanceRadius: 0.155,
+    minInterHandSpacing: 0.21,
+    elbowTorsoMinX: 0.2,
+    elbowTorsoMinZ: 0.155,
     combatStances: {
-      longsword: {
-        pos: [0.15, 0.065, 0.4] as const,
-        dir: [-0.26, 0.88, 0.94] as const,
-        roll: -0.28,
-      },
       armingSwordWithShield: {
-        pos: [0.24, 0.115, 0.35] as const,
-        dir: [-0.18, 1.02, 0.72] as const,
-        roll: -0.24,
+        pos: [0.16, 0.05, 0.39] as [number, number, number],
+        dir: [-0.26, 0.92, 0.92] as [number, number, number],
+        roll: -1.35,
       },
       armingSwordSolo: {
-        pos: [0.19, 0.075, 0.38] as const,
-        dir: [-0.2, 0.9, 0.9] as const,
-        roll: -0.26,
+        pos: [0.13, 0.06, 0.41] as [number, number, number],
+        dir: [-0.34, 0.88, 0.94] as [number, number, number],
+        roll: -1.38,
+      },
+      longsword: {
+        pos: [0.1, 0.075, 0.43] as [number, number, number],
+        dir: [-0.42, 0.95, 0.82] as [number, number, number],
+        roll: -1.42,
       },
       battleAxe: {
-        pos: [0.22, 0.105, 0.36] as const,
-        dir: [-0.24, 1.08, 0.64] as const,
-        roll: -0.22,
+        pos: [0.18, 0.125, 0.37] as [number, number, number],
+        dir: [-0.28, 1.05, 0.72] as [number, number, number],
+        roll: -1.48,
       },
       mace: {
-        pos: [0.21, 0.095, 0.37] as const,
-        dir: [-0.18, 1.02, 0.76] as const,
-        roll: -0.18,
+        pos: [0.17, 0.085, 0.38] as [number, number, number],
+        dir: [-0.24, 0.98, 0.78] as [number, number, number],
+        roll: -1.42,
       },
       unarmedRight: {
-        pos: [0.19, 0.09, 0.35] as const,
-        dir: [-0.12, 0.9, 0.55] as const,
-        roll: -0.15,
+        pos: [0.16, 0.07, 0.38] as [number, number, number],
+        dir: [-0.2, 0.75, 0.9] as [number, number, number],
+        roll: -1.35,
       },
       shieldReady: {
-        pos: [-0.2, 0.055, 0.34] as const,
-        dir: [0.08, 1.0, 0.18] as const,
-        roll: Math.PI - 0.42,
+        pos: [-0.14, 0.065, 0.38] as [number, number, number],
+        dir: [0.06, 0.95, 0.28] as [number, number, number],
+        roll: Math.PI - 0.22,
       },
       shieldDefend: {
-        pos: [-0.04, 0.11, 0.42] as const,
-        dir: [0.02, 1.0, 0.2] as const,
-        roll: Math.PI + 0.14,
+        pos: [-0.04, 0.145, 0.44] as [number, number, number],
+        dir: [0.06, 0.9, 0.32] as [number, number, number],
+        roll: Math.PI - 0.14,
       },
       offhandReady: {
-        pos: [-0.18, 0.075, 0.34] as const,
-        dir: [0.16, 0.92, 0.65] as const,
-        roll: 0.22,
+        pos: [-0.15, 0.055, 0.35] as [number, number, number],
+        dir: [0.22, 0.72, 0.88] as [number, number, number],
+        roll: -1.35,
       },
     },
   },
-
   input: {
-    /** Mouse camera look sensitivity (rad / px at 1.0x setting) */
-    cameraMouseSensitivity: 0.0022,
-    /** Direct mouse-to-weapon cursor sensitivity (normalized units / px at 1.0x setting) */
-    weaponMouseSensitivity: 0.0056,
-    /** Mouse sensitivity for direct wrist pitch/roll rotation when MMB held */
-    weaponRotMouseSensitivity: 0.0048,
-    /** Scroll wheel increment for direct weapon blade roll (rad / step) */
-    weaponRollWheelSensitivity: 0.2,
-    /** Subtle camera follow factor when angling guard with RMB (0 = locked, 1 = full) */
-    guardCameraFollowFactor: 0.22,
-    /** Mobile virtual joystick radial deadzone (0..1) */
-    mobileJoystickDeadzone: 0.04,
-    /** Mobile right-pad camera sensitivity */
-    mobileCameraSensitivity: 0.0042,
-    /** Mobile drag-on-strike / drag-on-guard weapon steering sensitivity */
-    mobileWeaponSensitivity: 0.0095,
-    /** Discard single-event pointer deltas larger than this on pointer-lock transitions (px) */
-    pointerLockSpikeThresholdPx: 110,
+    weaponPointerScaleX: 0.0031,
+    weaponPointerScaleY: 0.0031,
+    weaponDragScaleX: 0.0046,
+    weaponDragScaleY: 0.0046,
+    cameraYawSens: 0.0026,
+    cameraPitchSens: 0.0021,
+    weaponReturnDelaySec: 0.55,
+    weaponReturnRate: 0,
+  },
+  camera: {
+    positionSmoothHz: 11.5,
+    yawSmoothHz: 13.5,
+    pitchMin: -0.45,
+    pitchMax: 0.65,
+    minDistance: 2.2,
+    maxDistance: 5.5,
+    defaultDistance: 3.35,
+    defaultHeight: 1.58,
   },
 } as const;

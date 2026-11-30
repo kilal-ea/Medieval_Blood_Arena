@@ -1,11 +1,19 @@
 import * as THREE from 'three';
 import { RAPIER } from '../physics/RapierLoader';
-import { CollisionBit, ALL_FIGHTERS_MASK, makeCollisionGroups, type PhysicsWorld } from '../physics/PhysicsWorld';
+import {
+  CollisionBit,
+  ALL_FIGHTERS_MASK,
+  ALL_HELD_WEAPONS_MASK,
+  makeCollisionGroups,
+  type PhysicsWorld,
+} from '../physics/PhysicsWorld';
 import type { TrainingDummyTarget } from '../combat/CombatSystem';
 import type { WeaponType } from '../core/types';
-import type { ArenaTextureSet } from './ProceduralTextures';
+import { getDummyTextures, type ArenaTextureSet } from './ProceduralTextures';
+import { createArticulatedTrainingDummy, type ArticulatedDummyHitEvent } from './TrainingDummy';
+import { applyOrientationPDTorque } from '../physics/JointControllers';
 
-export type ArenaKind = 'training' | 'colosseum';
+export type ArenaKind = 'free_training' | 'training' | 'colosseum';
 
 export interface ArenaBuildResult {
   root: THREE.Group;
@@ -14,6 +22,8 @@ export interface ArenaBuildResult {
   dummies: TrainingDummyTarget[];
   rackSpawns: Array<{ type: WeaponType; pos: THREE.Vector3; quat: THREE.Quaternion }>;
   torchLights: THREE.PointLight[];
+  updatePhysics?: (dt: number) => void;
+  update?: (dt: number) => void;
   dispose: () => void;
 }
 
@@ -23,6 +33,7 @@ export function buildArena(
   scene: THREE.Scene,
   textures: ArenaTextureSet,
   onDummyHit?: (damage: number, pos: { x: number; y: number; z: number }) => void,
+  onArticulatedDummyHit?: (ev: ArticulatedDummyHitEvent) => void,
 ): ArenaBuildResult {
   const root = new THREE.Group();
   root.name = `arena_${kind}`;
@@ -78,7 +89,7 @@ export function buildArena(
   );
   bodies.push(floorBody);
   colliderHandles.push(floorCol.handle);
-  physics.registerColliderMeta(floorCol.handle, { kind: 'environment' });
+  physics.registerColliderMeta(floorCol.handle, { kind: 'environment', material: 'stone' });
 
   const stoneMat = new THREE.MeshStandardMaterial({
     map: textures.stoneColor,
@@ -112,7 +123,147 @@ export function buildArena(
     metalness: 0.78,
   });
 
-  if (kind === 'training') {
+  const articulatedDummies: Array<{
+    updatePhysics: (dt: number) => void;
+    update: (dt: number) => void;
+    dispose: () => void;
+  }> = [];
+  const legacyDummyBodies: RAPIER.RigidBody[] = [];
+
+  if (kind === 'free_training') {
+    // Dedicated unobstructed sunlit medieval practice yard centered on the articulated dummy
+    const yard = new THREE.Mesh(new THREE.CircleGeometry(15.5, 40), sandMat);
+    yard.rotation.x = -Math.PI * 0.5;
+    yard.position.y = 0.005;
+    yard.receiveShadow = true;
+    root.add(yard);
+
+    const practiceRing = new THREE.Mesh(new THREE.RingGeometry(3.4, 3.8, 40), stoneMat);
+    practiceRing.rotation.x = -Math.PI * 0.5;
+    practiceRing.position.set(0, 0.015, -1.6);
+    practiceRing.receiveShadow = true;
+    root.add(practiceRing);
+
+    // Timber palisade boundary well outside practice area
+    const radius = 14.5;
+    const segments = 16;
+    for (let i = 0; i < segments; i++) {
+      const a0 = (i / segments) * Math.PI * 2;
+      const a1 = ((i + 1) / segments) * Math.PI * 2;
+      const am = (a0 + a1) * 0.5;
+      const px = Math.cos(a0) * radius;
+      const pz = Math.sin(a0) * radius;
+
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 2.2, 8), woodMat);
+      post.position.set(px, 1.1, pz);
+      post.castShadow = true;
+      post.receiveShadow = true;
+      root.add(post);
+
+      const wallLen = 2 * radius * Math.sin(Math.PI / segments);
+      const wx = Math.cos(am) * (radius - 0.1);
+      const wz = Math.sin(am) * (radius - 0.1);
+      const lowerPlank = new THREE.Mesh(new THREE.BoxGeometry(wallLen, 0.3, 0.14), woodMat);
+      lowerPlank.position.set(wx, 0.55, wz);
+      lowerPlank.rotation.y = -am + Math.PI * 0.5;
+      lowerPlank.castShadow = true;
+      root.add(lowerPlank);
+
+      const wallBody = physics.world.createRigidBody(
+        RAPIER.RigidBodyDesc.fixed()
+          .setTranslation(wx, 1.0, wz)
+          .setRotation(
+            new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -am + Math.PI * 0.5),
+          ),
+      );
+      const wallCol = physics.world.createCollider(
+        RAPIER.ColliderDesc.cuboid(wallLen * 0.5, 1.0, 0.25)
+          .setFriction(0.6)
+          .setCollisionGroups(envGroups),
+        wallBody,
+      );
+      bodies.push(wallBody);
+      colliderHandles.push(wallCol.handle);
+      physics.registerColliderMeta(wallCol.handle, {
+        kind: 'environment',
+        material: 'wood',
+        penetrable: true,
+      });
+    }
+
+    // Weapon Rack within sight to the left of the yard so unarmed players can walk over and grab weapons/shield
+    buildWeaponRack(
+      new THREE.Vector3(-2.65, 0, -0.45),
+      Math.PI * 0.36,
+      root,
+      woodMat,
+      ironMat,
+      bodies,
+      colliderHandles,
+      envGroups,
+      physics,
+      rackSpawns,
+    );
+
+    // Compact low timber equipment bench to the right with a spare practice longsword & shield
+    const benchStand = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.42, 0.56), woodMat);
+    benchStand.position.set(2.25, 0.21, -0.5);
+    benchStand.rotation.y = -Math.PI * 0.28;
+    benchStand.castShadow = true;
+    benchStand.receiveShadow = true;
+    root.add(benchStand);
+
+    const benchBody = physics.world.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed()
+        .setTranslation(2.25, 0.21, -0.5)
+        .setRotation(
+          new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI * 0.28),
+        ),
+    );
+    const benchCol = physics.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(0.575, 0.21, 0.28).setCollisionGroups(envGroups),
+      benchBody,
+    );
+    bodies.push(benchBody);
+    colliderHandles.push(benchCol.handle);
+    physics.registerColliderMeta(benchCol.handle, {
+      kind: 'environment',
+      material: 'wood',
+      penetrable: true,
+    });
+
+    const qBench = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI * 0.28);
+    rackSpawns.push(
+      {
+        type: 'longsword',
+        pos: new THREE.Vector3(2.12, 0.54, -0.38),
+        quat: qBench.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI * 0.46, 0.12, 0))),
+      },
+      {
+        type: 'shield',
+        pos: new THREE.Vector3(2.42, 0.56, -0.64),
+        quat: qBench.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.24, 0, 0))),
+      },
+    );
+
+    // Centered Articulated Multi-Zone Wooden Training Dummy in clear space
+    const leatherDummyMat = new THREE.MeshStandardMaterial({
+      color: 0x7b2c20,
+      roughness: 0.78,
+      metalness: 0.06,
+    });
+    const dummy = createArticulatedTrainingDummy(
+      new THREE.Vector3(0, 0, -1.8),
+      physics,
+      scene,
+      woodMat,
+      leatherDummyMat,
+      ironMat,
+      onArticulatedDummyHit,
+    );
+    dummies.push(...dummy.targets);
+    articulatedDummies.push(dummy);
+  } else if (kind === 'training') {
     // Stone & sand courtyard floor
     const yard = new THREE.Mesh(new THREE.CircleGeometry(15.5, 40), sandMat);
     yard.rotation.x = -Math.PI * 0.5;
@@ -218,6 +369,7 @@ export function buildArena(
         colliderHandles,
         onDummyHit,
       );
+      legacyDummyBodies.push(dummy.body as RAPIER.RigidBody);
       dummies.push(dummy);
     });
   } else {
@@ -343,7 +495,11 @@ export function buildArena(
       );
       bodies.push(bBody);
       colliderHandles.push(bCol.handle);
-      physics.registerColliderMeta(bCol.handle, { kind: 'environment' });
+      physics.registerColliderMeta(bCol.handle, {
+        kind: 'environment',
+        material: 'wood',
+        penetrable: true,
+      });
     }
 
     // Side weapon rack inside arena
@@ -352,6 +508,8 @@ export function buildArena(
 
   scene.add(root);
 
+  const identityQuat = new THREE.Quaternion();
+
   return {
     root,
     bodies,
@@ -359,7 +517,24 @@ export function buildArena(
     dummies,
     rackSpawns,
     torchLights,
+    updatePhysics: (dt: number) => {
+      for (const ad of articulatedDummies) ad.updatePhysics(dt);
+      for (const lb of legacyDummyBodies) {
+        applyOrientationPDTorque(lb, identityQuat, 165, 13, 150, dt, 1);
+      }
+    },
+    update: (dt: number) => {
+      for (const ad of articulatedDummies) ad.update(dt);
+    },
     dispose: () => {
+      for (const ad of articulatedDummies) {
+        ad.dispose();
+      }
+      for (const d of dummies) {
+        if (d.body && 'handle' in d.body) {
+          physics.unregisterInterpolated((d.body as RAPIER.RigidBody).handle);
+        }
+      }
       for (const j of joints) {
         if (j.isValid()) physics.world.removeImpulseJoint(j, true);
       }
@@ -439,8 +614,8 @@ function buildTrainingDummy(
   pos: THREE.Vector3,
   root: THREE.Group,
   woodMat: THREE.Material,
-  clothMat: THREE.Material,
-  ironMat: THREE.Material,
+  _clothMat: THREE.Material,
+  _ironMat: THREE.Material,
   physics: PhysicsWorld,
   bodies: RAPIER.RigidBody[],
   joints: RAPIER.ImpulseJoint[],
@@ -449,11 +624,25 @@ function buildTrainingDummy(
 ): TrainingDummyTarget {
   const dummyGroups = makeCollisionGroups(
     CollisionBit.DUMMY,
-    CollisionBit.ENVIRONMENT | CollisionBit.WEAPON | ALL_FIGHTERS_MASK,
+    CollisionBit.ENVIRONMENT | CollisionBit.WEAPON | ALL_HELD_WEAPONS_MASK | ALL_FIGHTERS_MASK,
   );
+  const dTex = getDummyTextures(4);
+  const strawMat = new THREE.MeshStandardMaterial({
+    color: 0xd4ae5c,
+    map: dTex?.strawColor ?? null,
+    roughnessMap: dTex?.strawRoughness ?? null,
+    roughness: 0.92,
+    metalness: 0.02,
+  });
+  const ropeMat = new THREE.MeshStandardMaterial({
+    color: 0xa48554,
+    map: dTex?.ropeColor ?? null,
+    roughness: 0.9,
+    metalness: 0.02,
+  });
 
-  // Fixed wooden base stand
-  const baseMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.16, 12), woodMat);
+  // Fixed cross-timber wooden base stand
+  const baseMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.46, 0.16, 12), woodMat);
   baseMesh.position.set(pos.x, 0.08, pos.z);
   baseMesh.castShadow = true;
   baseMesh.receiveShadow = true;
@@ -468,20 +657,35 @@ function buildTrainingDummy(
   );
   bodies.push(baseBody);
   colliderHandles.push(baseCol.handle);
-  physics.registerColliderMeta(baseCol.handle, { kind: 'environment' });
+  physics.registerColliderMeta(baseCol.handle, {
+    kind: 'environment',
+    material: 'wood',
+    penetrable: true,
+  });
 
-  // Dynamic upper dummy torso + crossbeam arms connected via motorized spherical spring
+  // Dynamic straw dummy torso + straw sack head + rope ties connected via spherical spring
   const torsoGroup = new THREE.Group();
   torsoGroup.position.set(pos.x, 1.1, pos.z);
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 1.5, 10), woodMat);
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.078, 1.48, 10), woodMat);
   post.position.y = -0.15;
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.19, 0.65, 12), clothMat);
-  barrel.position.y = 0.2;
-  const cross = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.1, 0.1), woodMat);
-  cross.position.y = 0.35;
-  const helm = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), ironMat);
-  helm.position.y = 0.65;
-  torsoGroup.add(post, barrel, cross, helm);
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.19, 0.65, 14), strawMat);
+  barrel.position.y = 0.18;
+  const ropeMid = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.016, 6, 14), ropeMat);
+  ropeMid.rotation.x = Math.PI * 0.5;
+  ropeMid.position.y = 0.08;
+  const ropeTop = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.016, 6, 14), ropeMat);
+  ropeTop.rotation.x = Math.PI * 0.5;
+  ropeTop.position.y = 0.38;
+  const cross = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.94, 10), strawMat);
+  cross.rotation.z = Math.PI * 0.5;
+  cross.position.y = 0.36;
+  const strawHead = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), strawMat);
+  strawHead.scale.set(0.92, 1.12, 0.92);
+  strawHead.position.y = 0.64;
+  const neckTie = new THREE.Mesh(new THREE.TorusGeometry(0.078, 0.014, 6, 12), ropeMat);
+  neckTie.rotation.x = Math.PI * 0.5;
+  neckTie.position.y = 0.52;
+  torsoGroup.add(post, barrel, ropeMid, ropeTop, cross, strawHead, neckTie);
   torsoGroup.traverse((o) => {
     if (o instanceof THREE.Mesh) {
       o.castShadow = true;
@@ -499,7 +703,7 @@ function buildTrainingDummy(
   const torsoCol = physics.world.createCollider(
     RAPIER.ColliderDesc.cylinder(0.65, 0.22)
       .setMass(26)
-      .setFriction(0.5)
+      .setFriction(0.55)
       .setCollisionGroups(dummyGroups)
       .setActiveEvents(
         RAPIER.ActiveEvents.COLLISION_EVENTS | RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS,
@@ -509,16 +713,17 @@ function buildTrainingDummy(
   );
   bodies.push(torsoBody);
   colliderHandles.push(torsoCol.handle);
-  physics.registerColliderMeta(torsoCol.handle, { kind: 'dummy' });
+  physics.registerColliderMeta(torsoCol.handle, {
+    kind: 'dummy',
+    dummyZone: 'torso',
+    material: 'straw',
+    penetrable: true,
+  });
   physics.registerInterpolated(torsoBody, torsoGroup);
 
-  // Spherical pivot joint with angular spring motors to stand back up after being struck
   const jData = RAPIER.JointData.spherical({ x: 0, y: 0.15, z: 0 }, { x: 0, y: -0.92, z: 0 });
-  const joint = physics.world.createImpulseJoint(jData, baseBody, torsoBody, true) as RAPIER.SphericalImpulseJoint;
+  const joint = physics.world.createImpulseJoint(jData, baseBody, torsoBody, true);
   joint.setContactsEnabled(false);
-  joint.configureMotorPosition(RAPIER.JointAxis.AngX, 0, 140, 14);
-  joint.configureMotorPosition(RAPIER.JointAxis.AngY, 0, 80, 10);
-  joint.configureMotorPosition(RAPIER.JointAxis.AngZ, 0, 140, 14);
   joints.push(joint);
 
   return {

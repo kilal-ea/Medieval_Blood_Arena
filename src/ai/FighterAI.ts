@@ -105,7 +105,18 @@ export class FighterAI {
     this.stateTimer -= dt;
     this.decisionCooldown -= dt;
 
-    // 1. Disarmed check: seek nearest dropped weapon
+    const isUnarmed =
+      !this.fighter.armController.rightWeapon && !this.fighter.armController.leftWeapon;
+    const effectiveRange = isUnarmed
+      ? Math.min(this.config.preferredRange, 1.15)
+      : this.config.preferredRange;
+
+    if (isUnarmed) {
+      intent.arm.rightHandPose = 'fist';
+      intent.arm.leftHandPose = 'fist';
+    }
+
+    // 1. Disarmed check: seek nearest dropped weapon (if none exists, keep unarmed brawl)
     if (!this.fighter.armController.rightWeapon) {
       const nearby = this.fighter.armController.findNearestGrabbableWeapon(
         allWeapons,
@@ -175,16 +186,13 @@ export class FighterAI {
 
     // 3. State Transitions & Physical Steering
     if (this.stateTimer <= 0) {
-      if (dist > this.config.preferredRange + 0.85) {
+      if (dist > effectiveRange + 0.85) {
         this.state = 'APPROACH';
         this.stateTimer = 0.35;
-      } else if (
-        this.state === 'WINDUP' &&
-        dist < this.config.preferredRange + 0.9
-      ) {
-        this.state = Math.random() < 0.28 ? 'THRUST' : 'STRIKE';
+      } else if (this.state === 'WINDUP' && dist < effectiveRange + 0.9) {
+        this.state = Math.random() < (isUnarmed ? 0.45 : 0.28) ? 'THRUST' : 'STRIKE';
         this.stateTimer = 0.34;
-      } else if (dist <= this.config.preferredRange + 0.45) {
+      } else if (dist <= effectiveRange + 0.45) {
         const roll = Math.random();
         if (roll < this.config.aggression * 0.72 && this.fighter.stamina > 20) {
           this.state = 'WINDUP';
@@ -212,34 +220,56 @@ export class FighterAI {
         break;
       }
       case 'CIRCLE': {
-        const distErr = dist - this.config.preferredRange;
+        const distErr = dist - effectiveRange;
         const radial = THREE.MathUtils.clamp(distErr * 0.8, -0.5, 0.7);
         intent.moveX = _toTarget.x * radial + _side.x * this.circleDir * 0.75;
         intent.moveZ = _toTarget.z * radial + _side.z * this.circleDir * 0.75;
         break;
       }
       case 'WINDUP': {
-        // Pull weapon back to windup side as clear telegraph
         intent.moveX = _toTarget.x * 0.25 + _side.x * this.circleDir * 0.35;
         intent.moveZ = _toTarget.z * 0.25 + _side.z * this.circleDir * 0.35;
-        intent.arm.attackHeld = true;
-        intent.arm.swingX = -this.swingDir * 0.88;
-        intent.arm.swingY = 0.45 + this.swingPitch * 0.3;
+        if (isUnarmed && this.swingDir < 0) {
+          intent.arm.leftManipActive = true;
+          intent.arm.leftSwingX = -0.68;
+          intent.arm.leftSwingY = 0.25 + this.swingPitch * 0.25;
+        } else {
+          intent.arm.attackHeld = true;
+          intent.arm.swingX = -this.swingDir * 0.88;
+          intent.arm.swingY = 0.45 + this.swingPitch * 0.3;
+        }
         break;
       }
       case 'STRIKE': {
         const progress = 1 - Math.max(0, this.stateTimer / 0.34);
         intent.moveX = _toTarget.x * 0.65;
         intent.moveZ = _toTarget.z * 0.65;
-        intent.arm.attackHeld = true;
-        intent.arm.swingX = THREE.MathUtils.lerp(-this.swingDir * 0.85, this.swingDir * 0.98, progress);
-        intent.arm.swingY = THREE.MathUtils.lerp(0.45, -0.35 + this.swingPitch, progress);
+        if (isUnarmed && this.swingDir < 0) {
+          intent.arm.leftManipActive = true;
+          intent.arm.leftPunchActive = true;
+          intent.arm.leftThrustActive = true;
+          intent.arm.leftSwingSpeed = 1.45;
+          intent.arm.leftSwingX = THREE.MathUtils.lerp(-0.68, 0.32, progress);
+          intent.arm.leftSwingY = THREE.MathUtils.lerp(0.25, 0.15 + this.swingPitch * 0.3, progress);
+        } else {
+          intent.arm.attackHeld = true;
+          intent.arm.swingSpeed = 1.45;
+          intent.arm.swingX = THREE.MathUtils.lerp(-this.swingDir * 0.85, this.swingDir * 0.98, progress);
+          intent.arm.swingY = THREE.MathUtils.lerp(0.45, -0.35 + this.swingPitch, progress);
+        }
         break;
       }
       case 'THRUST': {
         intent.moveX = _toTarget.x * 0.85;
         intent.moveZ = _toTarget.z * 0.85;
-        intent.arm.thrustActive = true;
+        if (isUnarmed && this.swingDir < 0) {
+          intent.arm.leftPunchActive = true;
+          intent.arm.leftThrustActive = true;
+          intent.arm.leftManipActive = true;
+          intent.arm.leftSwingSpeed = 1.5;
+        } else {
+          intent.arm.thrustActive = true;
+        }
         break;
       }
       case 'BLOCK_PARRY': {

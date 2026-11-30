@@ -10,7 +10,11 @@ import { AudioEngine } from '../audio/AudioEngine';
 import { FighterAI } from '../ai/FighterAI';
 import { createProceduralTextures, type ArenaTextureSet } from '../environments/ProceduralTextures';
 import { buildArena, type ArenaBuildResult } from '../environments/ArenaBuilder';
-import { InputManager, DEFAULT_KEY_BINDINGS } from '../controls/InputManager';
+import {
+  InputManager,
+  DEFAULT_KEY_BINDINGS,
+} from '../controls/InputManager';
+import { DEFAULT_SETTINGS } from '../controls/ControlTuning';
 import { ThirdPersonCamera } from '../camera/ThirdPersonCamera';
 import { PerformanceMonitor } from '../debug/PerformanceMonitor';
 import { createModeRules, type OpponentLoadout } from '../gameModes/GameModes';
@@ -21,21 +25,11 @@ import type {
   HandSide,
   MatchHudSnapshot,
   QualityPreset,
+  TrainingStats,
   WeaponType,
 } from './types';
 
-export const DEFAULT_SETTINGS: GameSettings = {
-  quality: 'medium',
-  shadows: true,
-  physicsSubsteps: 1,
-  physicsHz: 60,
-  reducedParticles: false,
-  mouseSensitivity: 1.0,
-  masterVolume: 0.75,
-  muted: false,
-  showTelemetry: false,
-  keyBindings: { ...DEFAULT_KEY_BINDINGS },
-};
+export { DEFAULT_SETTINGS };
 
 const _moveForward = new THREE.Vector3();
 const _moveRight = new THREE.Vector3();
@@ -83,13 +77,17 @@ export class GameEngine {
   private hudEmitAccum = 0;
   private torchFlickerTime = 0;
 
-  // Player swing & thrust timing
-  private playerThrustTimer = 0;
-  private playerLeftPunchTimer = 0;
+  // Player physical control & training session state
+  private playerBodyYaw = 0;
   private playerWhooshCooldown = 0;
   private pendingJumpPress = false;
-  private playerSelectedRightWeapon: WeaponType = 'longsword';
+  private pendingDodgePress = false;
+  private lastFreeLookActive = false;
+  private playerSelectedRightWeapon: WeaponType | null = 'longsword';
   private playerSelectedLeftWeapon: WeaponType | null = 'shield';
+  private lastActiveUnarmedHand: HandSide = 'right';
+  private lastDualHandActive = false;
+  private trainingStats: TrainingStats | null = null;
 
   private frameId = 0;
   private lastTimeMs = 0;
@@ -197,7 +195,11 @@ export class GameEngine {
 
   public applySettings(next: GameSettings): void {
     this.settings = { ...next, keyBindings: { ...next.keyBindings } };
-    this.input.setConfig(this.settings.keyBindings, this.settings.mouseSensitivity);
+    this.input.updateSettings(this.settings);
+    if (this.camRig) {
+      this.camRig.distance = this.settings.cameraDistance ?? 3.35;
+      this.camRig.heightOffset = this.settings.cameraHeight ?? 1.58;
+    }
     this.audio.setSettings(this.settings.masterVolume, this.settings.muted);
     this.particles.reducedMode = this.settings.reducedParticles || this.settings.quality === 'low';
 
@@ -317,6 +319,20 @@ export class GameEngine {
     this.combat.resetStats();
 
     const rules = createModeRules(mode);
+    this.trainingStats =
+      mode === 'free_training'
+        ? {
+            totalHits: 0,
+            lastZone: null,
+            lastImpactSpeed: 0,
+            lastDamage: 0,
+            headHits: 0,
+            torsoHits: 0,
+            armHits: 0,
+            sessionDurationSec: 0,
+          }
+        : null;
+
     this.arena = buildArena(
       rules.arenaKind,
       this.physics,
@@ -324,6 +340,26 @@ export class GameEngine {
       this.textures,
       (dmg) => {
         this.setStatus(`Dummy Hit: ${dmg} dmg`, 1.4);
+      },
+      (ev) => {
+        if (this.trainingStats) {
+          this.trainingStats.totalHits += 1;
+          this.trainingStats.lastZone = ev.zone;
+          this.trainingStats.lastImpactSpeed = Number(ev.impactSpeed.toFixed(1));
+          this.trainingStats.lastDamage = ev.damage;
+          if (ev.zone === 'head') this.trainingStats.headHits += 1;
+          else if (ev.zone === 'torso') this.trainingStats.torsoHits += 1;
+          else this.trainingStats.armHits += 1;
+        }
+        const zoneLabel =
+          ev.zone === 'head'
+            ? 'Head'
+            : ev.zone === 'torso'
+              ? 'Torso'
+              : ev.zone === 'left_arm'
+                ? 'Left Arm'
+                : 'Right Arm';
+        this.setStatus(`${zoneLabel} · ${ev.impactSpeed.toFixed(1)} m/s`, 1.2);
       },
     );
 
@@ -334,7 +370,8 @@ export class GameEngine {
     }
 
     // Spawn Player
-    const playerSpawn = new THREE.Vector3(0, 0, 4.2);
+    const playerSpawn =
+      mode === 'free_training' ? new THREE.Vector3(0, 0, 0.75) : new THREE.Vector3(0, 0, 4.2);
     this.player = new ActiveRagdoll(this.physics, this.scene, {
       name: 'You',
       isPlayer: true,
@@ -354,29 +391,52 @@ export class GameEngine {
       maxHealth: mode === 'survival' ? 120 : 100,
     });
     this.fighters.set(this.player.id, this.player);
-    this.equipPlayerWeapons(this.playerSelectedRightWeapon, this.playerSelectedLeftWeapon);
+    if (mode === 'free_training') {
+      this.equipPlayerWeapons(null, null);
+    } else {
+      const rw = this.playerSelectedRightWeapon ?? 'longsword';
+      const lw =
+        this.playerSelectedLeftWeapon !== undefined
+          ? this.playerSelectedLeftWeapon ?? (rw === 'longsword' && !this.playerSelectedRightWeapon ? 'shield' : null)
+          : 'shield';
+      this.equipPlayerWeapons(rw, lw);
+    }
 
-    // Spawn Opponents
+    // Spawn Opponents (empty in free_training)
     const opponents = rules.getInitialOpponents(this.settings.quality);
     opponents.forEach((opp, idx) => this.spawnOpponent(opp, idx + 1));
 
     this.pendingJumpPress = false;
-    this.camRig.resetBehind(0, new THREE.Vector3(0, 0.92, 4.2));
+    this.pendingDodgePress = false;
+    this.playerBodyYaw = 0;
+    this.input.resetWeaponNeutral();
+    this.camRig.resetBehind(0, new THREE.Vector3(playerSpawn.x, 0.92, playerSpawn.z));
     this.input.setEnabled(true);
     this.setStatus(
-      mode === 'training'
-        ? 'Training Yard — Strike dummies, test weapons, or spar'
-        : `${rules.title} — Fight!`,
-      3.0,
+      mode === 'free_training'
+        ? 'Free Training (Unarmed) — Move Mouse to strike (F switch, X dual) or E/G at racks to equip'
+        : mode === 'training'
+          ? 'Training Yard — Strike dummies, test weapons, or spar'
+          : `${rules.title} — Fight!`,
+      3.4,
     );
-    this.audio.playHorn(true);
+    if (mode !== 'free_training') {
+      this.audio.playHorn(true);
+    }
     this.emitHudSnapshot();
   }
 
   public equipPlayerWeapons(rightType: WeaponType | null, leftType: WeaponType | null): void {
     if (!this.player || this.player.isDead) return;
-    if (rightType) this.playerSelectedRightWeapon = rightType;
+    this.playerSelectedRightWeapon = rightType;
     this.playerSelectedLeftWeapon = leftType;
+
+    if (this.player.armController.rightWeapon) {
+      this.combat.penetration.clearForWeapon(this.player.armController.rightWeapon.id);
+    }
+    if (this.player.armController.leftWeapon) {
+      this.combat.penetration.clearForWeapon(this.player.armController.leftWeapon.id);
+    }
 
     this.player.armController.releaseWeapon(this.physics, 'right');
     this.player.armController.releaseWeapon(this.physics, 'left');
@@ -391,6 +451,12 @@ export class GameEngine {
       const w = new WeaponInstance(this.physics, this.scene, leftType, pos.clone().add(new THREE.Vector3(-0.3, 1.1, -0.3)), undefined, 0x7c1d1d);
       this.weapons.set(w.id, w);
       this.player.armController.grabWeapon(this.physics, w, 'left');
+    }
+
+    const unarmed = rightType === null && leftType === null;
+    this.input.setUnarmedMode(unarmed);
+    if (unarmed) {
+      this.setStatus('Unarmed Combat — F: Switch Hand · Hold X: Dual Hands', 2.4);
     }
   }
 
@@ -448,6 +514,7 @@ export class GameEngine {
   }
 
   private clearMatchEntities(): void {
+    this.combat?.penetration.clearAll();
     for (const f of this.fighters.values()) {
       f.dispose();
     }
@@ -465,6 +532,7 @@ export class GameEngine {
     }
     this.particles?.clear();
     this.player = null;
+    this.trainingStats = null;
   }
 
   private tick = (nowMs: number): void => {
@@ -577,39 +645,36 @@ export class GameEngine {
     if (!this.player) return;
 
     this.elapsedTime += dt;
+    if (this.trainingStats) {
+      this.trainingStats.sessionDurationSec = Math.floor(this.elapsedTime);
+    }
     if (this.statusClearTimer > 0) {
       this.statusClearTimer -= dt;
       if (this.statusClearTimer <= 0) this.statusText = '';
     }
+    this.arena?.update?.(dt);
+
+    const isPlayerUnarmed =
+      !this.player.armController.leftWeapon && !this.player.armController.rightWeapon;
+    this.input.setUnarmedMode(isPlayerUnarmed);
 
     const snap = this.input.consumeSnapshot(dt);
     this.camRig.addInputDelta(snap.yawDelta, snap.pitchDelta);
+    this.lastFreeLookActive = snap.freeLookActive;
+    this.lastActiveUnarmedHand = snap.activeUnarmedHand;
+    this.lastDualHandActive = snap.dualHandActive;
 
     if (snap.jumpJustPressed) this.pendingJumpPress = true;
-    if (snap.thrustJustPressed) this.playerThrustTimer = 0.28;
-    if (this.playerThrustTimer > 0) this.playerThrustTimer = Math.max(0, this.playerThrustTimer - dt);
-    if (this.playerLeftPunchTimer > 0) this.playerLeftPunchTimer = Math.max(0, this.playerLeftPunchTimer - dt);
+    if (snap.dodgeJustPressed) this.pendingDodgePress = true;
     if (this.playerWhooshCooldown > 0) this.playerWhooshCooldown = Math.max(0, this.playerWhooshCooldown - dt);
 
-    if (snap.attackQuickTap && !snap.weaponManipActive && !this.player.isDead) {
-      const tapDir = snap.swingX > 0.08 ? -1 : snap.swingX < -0.08 ? 1 : Math.random() > 0.5 ? 1 : -1;
-      this.player.armController.triggerAutoSwing(tapDir, 0.24);
-      if (this.playerWhooshCooldown <= 0) {
-        this.audio.playWhoosh(6.5);
-        this.playerWhooshCooldown = 0.28;
-      }
-    } else if (
-      snap.weaponManipActive ||
-      (snap.attackHeld && snap.swingSpeed >= 0.08)
-    ) {
-      this.player.armController.cancelAutoSwing();
-      if (snap.attackHeld && snap.swingSpeed >= 0.48 && this.playerWhooshCooldown <= 0 && !this.player.isDead) {
-        this.audio.playWhoosh(5.8 + Math.min(3.5, snap.swingSpeed * 2.2));
-        this.playerWhooshCooldown = 0.28;
-      }
+    const activeSwingSpeed = Math.max(snap.swingSpeed, snap.leftSwingSpeed);
+    if (activeSwingSpeed >= 0.72 && this.playerWhooshCooldown <= 0 && !this.player.isDead) {
+      this.audio.playWhoosh(5.6 + Math.min(3.8, activeSwingSpeed * 2.1));
+      this.playerWhooshCooldown = 0.26;
     }
 
-    // Physical hand grab / release controls (Q = left hand, E = right hand, R = recover/reset)
+    // Physical equip / offhand / training reset controls (G = offhand, E = weapon grab/swap, R = reset/recover)
     if (snap.leftHandJustPressed && !this.player.isDead) {
       this.handleHandToggle('left');
     }
@@ -617,14 +682,15 @@ export class GameEngine {
       this.handleHandToggle('right');
     }
     if (snap.recoverJustPressed) {
-      if (this.mode === 'training') {
-        this.startMatch('training');
+      if (this.mode === 'free_training' || this.mode === 'training') {
+        this.startMatch(this.mode);
         return;
       }
       if (!this.player.isDead) {
         const allW = Array.from(this.weapons.values());
         const nearest = this.player.armController.findNearestGrabbableWeapon(allW, 'right', 2.4);
         if (nearest) {
+          this.combat.penetration.clearForWeapon(nearest.id);
           this.player.armController.releaseWeapon(this.physics, 'right');
           this.player.armController.grabWeapon(this.physics, nearest, 'right');
           this.setStatus(`Recovered ${nearest.spec.label}`, 1.5);
@@ -637,27 +703,60 @@ export class GameEngine {
     _moveRight.set(Math.cos(this.camRig.yaw), 0, -Math.sin(this.camRig.yaw));
     const moveWorldX = _moveRight.x * snap.moveX + _moveForward.x * snap.moveY;
     const moveWorldZ = _moveRight.z * snap.moveX + _moveForward.z * snap.moveY;
+    const isMoving = Math.hypot(moveWorldX, moveWorldZ) > 0.05;
+
+    // Decouple pure camera look from body yaw: hold body facing when orbiting via RMB/C,
+    // and smoothly align body facing toward camera look when moving or aiming normally
+    if (!snap.freeLookActive) {
+      let yawErr = this.camRig.yaw - this.playerBodyYaw;
+      while (yawErr > Math.PI) yawErr -= Math.PI * 2;
+      while (yawErr < -Math.PI) yawErr += Math.PI * 2;
+      const alignRate = isMoving ? 10.5 : 7.5;
+      this.playerBodyYaw += yawErr * (1 - Math.exp(-alignRate * dt));
+    }
+
+    const rightHandPose = this.player.armController.rightWeapon
+      ? 'grip'
+      : snap.weaponManipActive || snap.thrustActive || snap.defendHeld || snap.dualHandActive
+        ? 'fist'
+        : 'relaxed';
+    const leftHandPose = this.player.armController.leftWeapon
+      ? 'grip'
+      : snap.leftManipActive || snap.leftThrustActive || snap.defendHeld || snap.dualHandActive
+        ? 'fist'
+        : 'relaxed';
 
     const playerIntent: FighterControlIntent = {
       moveX: Math.abs(moveWorldX) < 1e-6 ? 0 : moveWorldX,
       moveZ: Math.abs(moveWorldZ) < 1e-6 ? 0 : moveWorldZ,
-      facingYaw: this.camRig.yaw,
+      facingYaw: this.playerBodyYaw,
       jumpPressed: this.pendingJumpPress,
+      dodgePressed: this.pendingDodgePress,
       arm: {
-        aimYaw: this.camRig.yaw,
-        aimPitch: this.camRig.pitch - 0.18,
+        aimYaw: this.playerBodyYaw,
+        aimPitch: 0, // Decoupled from camera vertical look so weapon pitch stays pure
         swingX: snap.swingX,
         swingY: snap.swingY,
         swingSpeed: snap.swingSpeed,
         weaponRoll: snap.weaponRoll,
         weaponPitchOffset: snap.weaponPitchOffset,
         weaponManipActive: snap.weaponManipActive,
+        leftSwingX: snap.leftSwingX,
+        leftSwingY: snap.leftSwingY,
+        leftSwingSpeed: snap.leftSwingSpeed,
+        leftWeaponRoll: snap.leftWeaponRoll,
+        leftWeaponPitchOffset: snap.leftWeaponPitchOffset,
+        leftManipActive: snap.leftManipActive,
+        leftThrustActive: snap.leftThrustActive,
+        leftHandPose,
+        rightHandPose,
+        dualHandActive: snap.dualHandActive,
         guardX: snap.guardX,
         guardY: snap.guardY,
-        attackHeld: snap.attackHeld,
+        attackHeld: false,
         defendHeld: snap.defendHeld,
-        thrustActive: this.playerThrustTimer > 0,
-        leftPunchActive: this.playerLeftPunchTimer > 0,
+        thrustActive: snap.thrustActive,
+        leftPunchActive: snap.leftThrustActive,
       },
     };
 
@@ -692,13 +791,16 @@ export class GameEngine {
       (subDt) => {
         if (this.player) {
           playerIntent.jumpPressed = this.pendingJumpPress;
+          playerIntent.dodgePressed = this.pendingDodgePress;
           this.player.updatePhysics(subDt, playerIntent);
           this.pendingJumpPress = false;
+          this.pendingDodgePress = false;
         }
         for (const [id, ai] of this.aiControllers.entries()) {
           const intent = aiIntents.get(id);
           if (intent) ai.fighter.updatePhysics(subDt, intent);
         }
+        this.arena?.updatePhysics?.(subDt);
       },
       (subDt) => {
         for (const w of this.weapons.values()) w.updateKinematics(subDt);
@@ -726,31 +828,51 @@ export class GameEngine {
 
   private handleHandToggle(side: HandSide): void {
     if (!this.player) return;
-    const held = side === 'left' ? this.player.armController.leftWeapon : this.player.armController.rightWeapon;
+    const held =
+      side === 'left' ? this.player.armController.leftWeapon : this.player.armController.rightWeapon;
+
+    // If holding equipment in this hand, cleanly drop/unequip it physically into the arena
     if (held) {
       const fwd = this.player.getForwardDir();
-      this.player.armController.releaseWeapon(
-        this.physics,
-        side,
-        fwd.multiplyScalar(2.4).add(new THREE.Vector3(0, 1.4, 0)),
+      const dropImpulse = held.isEmbedded
+        ? undefined
+        : fwd.multiplyScalar(1.35).add(new THREE.Vector3(0, 0.7, 0));
+      this.player.armController.releaseWeapon(this.physics, side, dropImpulse);
+      if (side === 'right') this.playerSelectedRightWeapon = null;
+      else this.playerSelectedLeftWeapon = null;
+      this.setStatus(
+        held.isEmbedded ? `Left ${held.spec.label} embedded` : `Dropped ${held.spec.label}`,
+        1.2,
       );
-      this.setStatus(`Released ${held.spec.label}`, 1.2);
       return;
     }
 
+    // Otherwise hand is empty: physically grab nearest reachable weapon/shield within 1.65m
     const allW = Array.from(this.weapons.values());
-    const nearest = this.player.armController.findNearestGrabbableWeapon(allW, side, 1.85);
+    const nearest = this.player.armController.findNearestGrabbableWeapon(allW, side, 1.65);
     if (nearest) {
+      this.combat.penetration.clearForWeapon(nearest.id);
       this.player.armController.grabWeapon(this.physics, nearest, side);
+      if (side === 'right') this.playerSelectedRightWeapon = nearest.type;
+      else this.playerSelectedLeftWeapon = nearest.type;
       this.setStatus(`Equipped ${nearest.spec.label}`, 1.2);
-    } else if (side === 'left') {
-      this.playerLeftPunchTimer = 0.24;
-      this.audio.playWhoosh(4.5);
+    } else {
+      this.setStatus('Approach a weapon or shield to pick up', 0.9);
     }
   }
 
   private evaluateGameModeRules(dt: number): void {
     if (!this.player || this.matchEnded) return;
+
+    if (this.mode === 'free_training') {
+      if (this.player.isDead) {
+        this.player.health = this.player.maxHealth;
+        this.player.isDead = false;
+        this.player.isKnockedDown = false;
+        this.player.balance = 1;
+      }
+      return;
+    }
 
     const opponents = Array.from(this.fighters.values()).filter((f) => !f.isPlayer);
     const livingOpponents = opponents.filter((o) => !o.isDead);
@@ -775,6 +897,9 @@ export class GameEngine {
         if (this.waveSpawnTimer >= 2.2) {
           this.waveSpawnTimer = 0;
           for (const o of opponents) {
+            for (const body of Object.values(o.bodies)) {
+              this.combat.penetration.clearForTargetBody(body.handle);
+            }
             this.aiControllers.delete(o.id);
             o.dispose();
             this.fighters.delete(o.id);
@@ -801,6 +926,9 @@ export class GameEngine {
           this.waveSpawnTimer = 0;
           // Clean up defeated opponent bodies to keep physics fast across waves
           for (const o of opponents) {
+            for (const body of Object.values(o.bodies)) {
+              this.combat.penetration.clearForTargetBody(body.handle);
+            }
             this.aiControllers.delete(o.id);
             o.dispose();
             this.fighters.delete(o.id);
@@ -848,8 +976,12 @@ export class GameEngine {
     if (!this.player) return;
     const allW = Array.from(this.weapons.values());
     const nearW =
-      this.player.armController.findNearestGrabbableWeapon(allW, 'right', 2.0) ??
-      this.player.armController.findNearestGrabbableWeapon(allW, 'left', 2.0);
+      (!this.player.armController.rightWeapon
+        ? this.player.armController.findNearestGrabbableWeapon(allW, 'right', 1.65)
+        : null) ??
+      (!this.player.armController.leftWeapon
+        ? this.player.armController.findNearestGrabbableWeapon(allW, 'left', 1.65)
+        : null);
 
     const opponents = Array.from(this.fighters.values())
       .filter((f) => !f.isPlayer)
@@ -865,6 +997,11 @@ export class GameEngine {
       player: this.player.getHudState(),
       opponents,
       nearbyWeapon: nearW?.type ?? null,
+      freeLookActive: this.lastFreeLookActive,
+      activeUnarmedHand: this.lastActiveUnarmedHand,
+      dualHandActive: this.lastDualHandActive,
+      embeddedWeaponCount: this.combat.penetration.getActiveCount(),
+      trainingStats: this.trainingStats ? { ...this.trainingStats } : null,
       fps: this.perf.fps,
       physicsMs: Number(this.physics.lastStepDurationMs.toFixed(2)),
       bodyCount: this.physics.getActiveBodyCount(),

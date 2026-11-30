@@ -1,5 +1,5 @@
 import React from 'react';
-import { Swords, Shield, Flame, Compass, Settings, Keyboard, Play } from 'lucide-react';
+import { Swords, Shield, Flame, Compass, Settings, Keyboard, Play, Target } from 'lucide-react';
 import type { GameModeId } from '../core/types';
 
 interface TitleScreenProps {
@@ -16,7 +16,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   return (
     <div className="fixed inset-0 z-20 flex flex-col justify-between pointer-events-none p-5 sm:p-8 bg-gradient-to-r from-[#0d0a08]/92 via-[#0d0a08]/55 to-transparent">
       {/* Top Left Title Lockup + Main Menu */}
-      <div className="max-w-md pointer-events-auto flex flex-col gap-5 my-auto">
+      <div className="max-w-md pointer-events-auto flex flex-col gap-4 my-auto">
         <div className="flex items-center gap-3">
           <svg
             width="48"
@@ -47,8 +47,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         <p className="text-sm text-[#cfc3ad] leading-relaxed max-w-sm">
-          Torque-balanced active ragdoll knights, articulated physical arms, and steel-on-steel
-          momentum combat. Every parry, disarm, and knockdown emerges from simulation.
+          Torque-balanced active ragdoll knights, direct physical weapon manipulation, and
+          steel-on-steel momentum combat. Every parry, disarm, and strike emerges from physics.
         </p>
 
         {/* Primary Play CTA */}
@@ -63,7 +63,22 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <span className="text-xs uppercase tracking-widest text-[#e7c675]">1v1</span>
         </button>
 
-        {/* Game Mode Grid */}
+        {/* Standalone Free Training Entry */}
+        <button
+          onClick={() => onStartMode('free_training')}
+          className="flex items-center justify-between px-4 py-2.5 rounded border border-[#7c5c2b] bg-[#1e1713]/95 hover:border-[#c89b3c] hover:bg-[#271e19] text-left transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2.5">
+            <Target className="w-4 h-4 text-[#e6c373] shrink-0" />
+            <span>
+              <div className="font-medieval text-sm font-bold text-[#f2e8d5]">Free Training</div>
+              <div className="text-[11px] text-[#a69882]">Solo Practice Dummy · No Enemies</div>
+            </span>
+          </span>
+          <span className="text-[11px] uppercase tracking-wider text-[#c89b3c]">Practice</span>
+        </button>
+
+        {/* Combat Modes Grid */}
         <div className="grid grid-cols-2 gap-2.5">
           <button
             onClick={() => onStartMode('training')}
@@ -71,8 +86,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           >
             <Compass className="w-4 h-4 text-[#c89b3c] shrink-0" />
             <div>
-              <div className="font-medieval text-sm font-bold text-[#efe4cf]">Training</div>
-              <div className="text-[11px] text-[#a69882]">Dummies & Racks</div>
+              <div className="font-medieval text-sm font-bold text-[#efe4cf]">Training Yard</div>
+              <div className="text-[11px] text-[#a69882]">Sparring &amp; Racks</div>
             </div>
           </button>
 
@@ -131,7 +146,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Flat single-line control hint */}
       <div className="text-center text-[11px] sm:text-xs text-[#b5a790] tracking-wide pointer-events-none">
-        WASD Move · Mouse Look &amp; Swing · LMB Attack · RMB Guard · Q/E Hands · Space Jump · R Recover · Tab Pause
+        WASD Move · Mouse Direct Weapon · Hold RMB Camera · Q Shield Guard · Shift Dodge · E Equip · R Reset · Tab Pause
       </div>
     </div>
   );

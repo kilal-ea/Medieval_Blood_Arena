@@ -1,32 +1,221 @@
 import React from 'react';
-import { Volume2, VolumeX, Pause, RotateCcw } from 'lucide-react';
-import type { MatchHudSnapshot, WeaponType } from '../core/types';
+import { Volume2, VolumeX, Pause, RotateCcw, Home } from 'lucide-react';
+import type { DummyHitZone, MatchHudSnapshot, WeaponType } from '../core/types';
 import { WEAPON_CATALOG } from '../weapons/WeaponCatalog';
 
 interface GameHUDProps {
   hud: MatchHudSnapshot;
   muted: boolean;
   showTelemetry: boolean;
+  isTouchDevice?: boolean;
   onToggleMute: () => void;
   onPause: () => void;
   onResetTraining: () => void;
+  onMainMenu: () => void;
 }
 
 function weaponLabel(type: WeaponType | null): string {
   return type ? WEAPON_CATALOG[type].label : 'Empty Hand';
 }
 
+function zoneLabel(zone: DummyHitZone | null): string {
+  if (!zone) return '—';
+  if (zone === 'head') return 'Head';
+  if (zone === 'torso') return 'Torso';
+  if (zone === 'left_arm') return 'Left Arm';
+  return 'Right Arm';
+}
+
 export const GameHUD: React.FC<GameHUDProps> = ({
   hud,
   muted,
   showTelemetry,
+  isTouchDevice = false,
   onToggleMute,
   onPause,
   onResetTraining,
+  onMainMenu,
 }) => {
   const { player, opponents } = hud;
+  const isFreeTraining = hud.mode === 'free_training';
+  const isUnarmed = !player.leftWeapon && !player.rightWeapon;
+  const handModeLabel = hud.dualHandActive
+    ? 'DUAL'
+    : hud.activeUnarmedHand === 'left'
+      ? 'L HAND'
+      : 'R HAND';
   const hpPct = Math.max(0, Math.min(100, (player.health / player.maxHealth) * 100));
   const stamPct = Math.max(0, Math.min(100, (player.stamina / player.maxStamina) * 100));
+
+  if (isFreeTraining) {
+    const stats = hud.trainingStats;
+    return (
+      <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
+        <div className="flex items-start justify-between gap-3">
+          {/* Left: Current Equipment & Compact Control Hint */}
+          <div className="w-60 sm:w-72 bg-[#14110f]/90 border border-[#4a3b2c] rounded px-3 py-2.5">
+            <div className="flex items-center justify-between text-xs mb-1.5">
+              <span className="font-medieval font-bold text-[#e6c373] tracking-wider uppercase">
+                Free Training
+              </span>
+              <span className="tabular-nums text-[11px] text-[#b8aa93]">
+                Stamina {player.stamina}%
+              </span>
+            </div>
+            <div className="h-1.5 bg-[#262018] rounded-sm overflow-hidden mb-2">
+              <div
+                className="h-full bg-[#c89b3c] transition-[width] duration-75"
+                style={{ width: `${stamPct}%` }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-[11px] text-[#b8aa93] border-t border-[#2f261e] pt-1.5">
+              <span className="truncate">
+                R: <strong className="text-[#efe4cf]">{weaponLabel(player.rightWeapon)}</strong>
+              </span>
+              <span className="truncate ml-2">
+                L: <strong className="text-[#efe4cf]">{weaponLabel(player.leftWeapon)}</strong>
+              </span>
+            </div>
+
+            {isUnarmed && (
+              <div className="mt-1 text-[10px] text-[#e6c373] font-semibold tracking-wide">
+                Unarmed Control: {handModeLabel}
+              </div>
+            )}
+
+            {!isTouchDevice && (
+              <div className="mt-1.5 pt-1.5 border-t border-[#261f18] text-[10px] text-[#9b8d77] leading-snug">
+                {isUnarmed
+                  ? 'Mouse: Strike · F: Switch Hand · Hold X: Dual Hands · E/G: Grab Gear · Q: Guard · R: Reset'
+                  : 'Mouse Move: Swing · E/G: Drop R/L · Hold Q: Guard · Hold RMB: Camera · Shift: Dodge · R: Reset'}
+              </div>
+            )}
+          </div>
+
+          {/* Center: Hit Feedback */}
+          <div className="hidden sm:flex flex-col items-center">
+            <div className="bg-[#14110f]/90 border border-[#4a3b2c] rounded px-4 py-1.5 flex items-center gap-3 text-xs">
+              <span className="font-medieval font-bold uppercase tracking-wider text-[#c89b3c]">
+                Free Training
+              </span>
+              <span className="text-[#4a3b2c]">|</span>
+              <span className="text-[#b8aa93] tabular-nums">
+                {stats ? `${stats.sessionDurationSec}s` : '0s'}
+              </span>
+              {hud.freeLookActive && (
+                <>
+                  <span className="text-[#4a3b2c]">|</span>
+                  <span className="text-[#7aa0c4] font-semibold">Camera Orbit</span>
+                </>
+              )}
+            </div>
+            {hud.statusText && (
+              <div className="mt-2 px-3 py-1 rounded bg-[#1a1411]/95 border border-[#7c5c2b] text-xs font-medieval text-[#f2e8d5] tracking-wide">
+                {hud.statusText}
+              </div>
+            )}
+          </div>
+
+          {/* Right: Training Actions + Dummy Feedback */}
+          <div className="flex flex-col items-end gap-2">
+            <div className="flex items-center gap-1.5 pointer-events-auto">
+              <button
+                onClick={onResetTraining}
+                title="Restart Training (R)"
+                className="px-2.5 py-1.5 rounded bg-[#14110f]/90 border border-[#4a3b2c] hover:border-[#c89b3c] text-xs text-[#e7dec8] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-[#c89b3c]" />
+                <span className="hidden sm:inline">Restart</span>
+              </button>
+              <button
+                onClick={onMainMenu}
+                title="Return to Menu"
+                className="px-2.5 py-1.5 rounded bg-[#14110f]/90 border border-[#4a3b2c] hover:border-[#c89b3c] text-xs text-[#e7dec8] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <Home className="w-3.5 h-3.5 text-[#c89b3c]" />
+                <span className="hidden sm:inline">Menu</span>
+              </button>
+              <button
+                onClick={onToggleMute}
+                title={muted ? 'Unmute Audio' : 'Mute Audio'}
+                className="p-1.5 rounded bg-[#14110f]/90 border border-[#4a3b2c] hover:border-[#c89b3c] text-[#e7dec8] cursor-pointer"
+              >
+                {muted ? (
+                  <VolumeX className="w-4 h-4 text-[#dc2626]" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-[#c89b3c]" />
+                )}
+              </button>
+              <button
+                onClick={onPause}
+                title="Pause (Tab)"
+                className="p-1.5 rounded bg-[#14110f]/90 border border-[#4a3b2c] hover:border-[#c89b3c] text-[#e7dec8] cursor-pointer"
+              >
+                <Pause className="w-4 h-4 text-[#e7dec8]" />
+              </button>
+            </div>
+
+            {stats && (
+              <div className="w-48 sm:w-56 bg-[#14110f]/90 border border-[#4a3b2c] rounded px-3 py-2 text-[11px] tabular-nums">
+                <div className="flex justify-between text-[#b8aa93] mb-1">
+                  <span>Dummy Hits</span>
+                  <strong className="text-[#e6c373]">{stats.totalHits}</strong>
+                </div>
+                <div className="flex justify-between text-[#b8aa93] mb-1">
+                  <span>Last Region</span>
+                  <strong className="text-[#efe4cf]">{zoneLabel(stats.lastZone)}</strong>
+                </div>
+                <div className="flex justify-between text-[#b8aa93] mb-1">
+                  <span>Impact Speed</span>
+                  <strong className="text-[#efe4cf]">{stats.lastImpactSpeed.toFixed(1)} m/s</strong>
+                </div>
+                <div className="flex justify-between text-[10px] text-[#9b8d77] border-t border-[#2f261e] pt-1">
+                  <span>H {stats.headHits}</span>
+                  <span>T {stats.torsoHits}</span>
+                  <span>A {stats.armHits}</span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-col items-center justify-center">
+          <div className="w-1.5 h-1.5 rounded-full bg-[#e7dec8]/60" />
+          {hud.nearbyWeapon && !player.isDead && (!player.rightWeapon || !player.leftWeapon) && (
+            <div className="mt-4 px-3 py-1 rounded bg-[#14110f]/95 border border-[#c89b3c] text-[11px] text-[#f2e8d5]">
+              Press{' '}
+              {!player.rightWeapon && (
+                <>
+                  <strong>E</strong> (Right)
+                </>
+              )}
+              {!player.rightWeapon && !player.leftWeapon ? ' or ' : ''}
+              {!player.leftWeapon && (
+                <>
+                  <strong>G</strong> (Left)
+                </>
+              )}{' '}
+              to pick up{' '}
+              <span className="text-[#e6c373] font-semibold">
+                {WEAPON_CATALOG[hud.nearbyWeapon].label}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex justify-between items-end">
+          {showTelemetry ? (
+            <div className="bg-[#14110f]/90 border border-[#3d3126] rounded px-2.5 py-1 text-[10px] text-[#a69882] tabular-nums">
+              {hud.fps} FPS · Physics {hud.physicsMs}ms · Bodies {hud.bodyCount}
+            </div>
+          ) : (
+            <div />
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
@@ -68,13 +257,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               R: <strong className="text-[#e7dec8]">{weaponLabel(player.rightWeapon)}</strong>
             </span>
           </div>
+          {isUnarmed && (
+            <div className="text-[10px] text-[#e6c373] font-semibold mt-0.5">
+              Active Hand: {handModeLabel} {!isTouchDevice ? '(F Switch · X Dual)' : ''}
+            </div>
+          )}
           <div className="flex items-center justify-between text-[10px] text-[#9b8d77] mt-0.5 tabular-nums">
             <span>Balance: {player.balance}%</span>
             <span>Grip: {player.rightGripStrength}%</span>
           </div>
         </div>
 
-        {/* Center Mode / Wave / Score Pill */}
+        {/* Center Mode / Wave / Score Display */}
         <div className="hidden sm:flex flex-col items-center">
           <div className="bg-[#14110f]/90 border border-[#4a3b2c] rounded px-4 py-1.5 flex items-center gap-4 text-xs">
             <span className="font-medieval font-bold uppercase tracking-wider text-[#c89b3c]">
@@ -117,7 +311,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               title={muted ? 'Unmute Audio' : 'Mute Audio'}
               className="p-1.5 rounded bg-[#14110f]/90 border border-[#4a3b2c] hover:border-[#c89b3c] text-[#e7dec8] cursor-pointer"
             >
-              {muted ? <VolumeX className="w-4 h-4 text-[#dc2626]" /> : <Volume2 className="w-4 h-4 text-[#c89b3c]" />}
+              {muted ? (
+                <VolumeX className="w-4 h-4 text-[#dc2626]" />
+              ) : (
+                <Volume2 className="w-4 h-4 text-[#c89b3c]" />
+              )}
             </button>
             <button
               onClick={onPause}
@@ -161,9 +359,21 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* Subtle Center Crosshair & Contextual Weapon Pickup Prompt */}
       <div className="flex flex-col items-center justify-center">
         <div className="w-1.5 h-1.5 rounded-full bg-[#e7dec8]/60" />
-        {hud.nearbyWeapon && !player.isDead && (
+        {hud.nearbyWeapon && !player.isDead && (!player.rightWeapon || !player.leftWeapon) && (
           <div className="mt-4 px-3 py-1 rounded bg-[#14110f]/95 border border-[#c89b3c] text-[11px] text-[#f2e8d5]">
-            Press <strong>E</strong> (Right) or <strong>Q</strong> (Left) to grab{' '}
+            Press{' '}
+            {!player.rightWeapon && (
+              <>
+                <strong>E</strong> (Right)
+              </>
+            )}
+            {!player.rightWeapon && !player.leftWeapon ? ' or ' : ''}
+            {!player.leftWeapon && (
+              <>
+                <strong>G</strong> (Left)
+              </>
+            )}{' '}
+            to pick up{' '}
             <span className="text-[#e6c373] font-semibold">
               {WEAPON_CATALOG[hud.nearbyWeapon].label}
             </span>
