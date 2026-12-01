@@ -1,5 +1,5 @@
 import React from 'react';
-import { Volume2, VolumeX, Pause, RotateCcw, Home } from 'lucide-react';
+import { Volume2, VolumeX, Pause, RotateCcw, Home, Wifi } from 'lucide-react';
 import type { DummyHitZone, MatchHudSnapshot, WeaponType } from '../core/types';
 import { WEAPON_CATALOG } from '../weapons/WeaponCatalog';
 
@@ -38,6 +38,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 }) => {
   const { player, opponents } = hud;
   const isFreeTraining = hud.mode === 'free_training';
+  const isSpectating = Boolean(hud.spectator?.active);
   const isUnarmed = !player.leftWeapon && !player.rightWeapon;
   const handModeLabel = hud.dualHandActive
     ? 'DUAL'
@@ -52,7 +53,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     return (
       <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
         <div className="flex items-start justify-between gap-3">
-          {/* Left: Current Equipment & Compact Control Hint */}
           <div className="w-60 sm:w-72 bg-[#14110f]/90 border border-[#4a3b2c] rounded px-3 py-2.5">
             <div className="flex items-center justify-between text-xs mb-1.5">
               <span className="font-medieval font-bold text-[#e6c373] tracking-wider uppercase">
@@ -93,7 +93,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             )}
           </div>
 
-          {/* Center: Hit Feedback */}
           <div className="hidden sm:flex flex-col items-center">
             <div className="bg-[#14110f]/90 border border-[#4a3b2c] rounded px-4 py-1.5 flex items-center gap-3 text-xs">
               <span className="font-medieval font-bold uppercase tracking-wider text-[#c89b3c]">
@@ -117,7 +116,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             )}
           </div>
 
-          {/* Right: Training Actions + Dummy Feedback */}
           <div className="flex flex-col items-end gap-2">
             <div className="flex items-center gap-1.5 pointer-events-auto">
               <button
@@ -217,77 +215,146 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     );
   }
 
+  const isTeamMode = hud.mode === 'team_battle' || hud.mode === 'king_of_arena' || hud.mode === 'arena';
+  const isFfa = hud.mode === 'ffa';
+  const isKota = hud.mode === 'king_of_arena';
+  const compactRoster = opponents.length > 3;
+
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
-      {/* Top Row: Player Status (Left) | Match/Wave/Score (Center) | Opponents & Actions (Right) */}
-      <div className="flex items-start justify-between gap-3">
-        {/* Player Vitals Cluster */}
-        <div className="w-56 sm:w-64 bg-[#14110f]/90 border border-[#4a3b2c] rounded px-3 py-2.5">
-          <div className="flex items-center justify-between text-xs mb-1">
-            <span className="font-medieval font-bold text-[#efe4cf] tracking-wide">
-              KNIGHT
-            </span>
-            <span className="tabular-nums font-semibold text-[#e6c373]">
-              {player.health}/{player.maxHealth} HP
-            </span>
-          </div>
-          <div className="h-2.5 bg-[#2a1d1a] rounded-sm overflow-hidden mb-1.5 border border-[#3d2924]">
-            <div
-              className="h-full bg-[#991b1b] transition-[width] duration-100"
-              style={{ width: `${hpPct}%` }}
-            />
-          </div>
-
-          <div className="flex items-center justify-between text-[11px] text-[#b8aa93] mb-0.5">
-            <span>Stamina</span>
-            <span className="tabular-nums">{player.stamina}%</span>
-          </div>
-          <div className="h-1.5 bg-[#262018] rounded-sm overflow-hidden mb-2">
-            <div
-              className="h-full bg-[#c89b3c] transition-[width] duration-75"
-              style={{ width: `${stamPct}%` }}
-            />
-          </div>
-
-          <div className="flex items-center justify-between text-[11px] text-[#b8aa93] border-t border-[#2f261e] pt-1.5">
-            <span className="truncate">
-              L: <strong className="text-[#e7dec8]">{weaponLabel(player.leftWeapon)}</strong>
-            </span>
-            <span className="truncate ml-2">
-              R: <strong className="text-[#e7dec8]">{weaponLabel(player.rightWeapon)}</strong>
-            </span>
-          </div>
-          {isUnarmed && (
-            <div className="text-[10px] text-[#e6c373] font-semibold mt-0.5">
-              Active Hand: {handModeLabel} {!isTouchDevice ? '(F Switch · X Dual)' : ''}
+      {/* Top Row: Player Status (Left) | Match/Team/KotA (Center) | Opponents & Actions (Right) */}
+      <div className="flex items-start justify-between gap-2 sm:gap-3">
+        {/* Player Vitals Cluster (hidden if spectating) */}
+        {!isSpectating ? (
+          <div className="w-48 sm:w-64 bg-[#14110f]/90 border border-[#4a3b2c] rounded px-3 py-2.5">
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="font-medieval font-bold text-[#efe4cf] tracking-wide truncate">
+                {player.name.toUpperCase()}
+              </span>
+              <span className="tabular-nums font-semibold text-[#e6c373] shrink-0 ml-1">
+                {player.health}/{player.maxHealth} HP
+              </span>
             </div>
-          )}
-          <div className="flex items-center justify-between text-[10px] text-[#9b8d77] mt-0.5 tabular-nums">
-            <span>Balance: {player.balance}%</span>
-            <span>Grip: {player.rightGripStrength}%</span>
-          </div>
-        </div>
+            <div className="h-2.5 bg-[#2a1d1a] rounded-sm overflow-hidden mb-1.5 border border-[#3d2924]">
+              <div
+                className="h-full bg-[#991b1b] transition-[width] duration-100"
+                style={{ width: `${hpPct}%` }}
+              />
+            </div>
 
-        {/* Center Mode / Wave / Score Display */}
-        <div className="hidden sm:flex flex-col items-center">
-          <div className="bg-[#14110f]/90 border border-[#4a3b2c] rounded px-4 py-1.5 flex items-center gap-4 text-xs">
+            <div className="flex items-center justify-between text-[11px] text-[#b8aa93] mb-0.5">
+              <span>Stamina</span>
+              <span className="tabular-nums">{player.stamina}%</span>
+            </div>
+            <div className="h-1.5 bg-[#262018] rounded-sm overflow-hidden mb-2">
+              <div
+                className="h-full bg-[#c89b3c] transition-[width] duration-75"
+                style={{ width: `${stamPct}%` }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-[11px] text-[#b8aa93] border-t border-[#2f261e] pt-1.5">
+              <span className="truncate">
+                L: <strong className="text-[#e7dec8]">{weaponLabel(player.leftWeapon)}</strong>
+              </span>
+              <span className="truncate ml-2">
+                R: <strong className="text-[#e7dec8]">{weaponLabel(player.rightWeapon)}</strong>
+              </span>
+            </div>
+            {isUnarmed && (
+              <div className="text-[10px] text-[#e6c373] font-semibold mt-0.5">
+                Active Hand: {handModeLabel} {!isTouchDevice ? '(F Switch · X Dual)' : ''}
+              </div>
+            )}
+            <div className="flex items-center justify-between text-[10px] text-[#9b8d77] mt-0.5 tabular-nums">
+              <span>Balance: {player.balance}%</span>
+              <span>Grip: {player.rightGripStrength}%</span>
+            </div>
+          </div>
+        ) : (
+          <div className="bg-[#14110f]/90 border border-[#c89b3c] rounded px-3 py-2 text-xs text-[#e6c373] font-medieval font-bold uppercase tracking-wider">
+            Spectator Mode
+          </div>
+        )}
+
+        {/* Center Mode / Team / KotA / Ping Display */}
+        <div className="hidden sm:flex flex-col items-center gap-1.5">
+          <div className="bg-[#14110f]/90 border border-[#4a3b2c] rounded px-4 py-1.5 flex items-center gap-3 text-xs">
             <span className="font-medieval font-bold uppercase tracking-wider text-[#c89b3c]">
-              {hud.mode}
+              {hud.mode.replace(/_/g, ' ')}
             </span>
+
             {hud.mode === 'survival' && (
+              <span className="tabular-nums text-[#efe4cf] font-semibold">Wave {hud.wave}</span>
+            )}
+
+            {isTeamMode && !isKota && (
               <span className="tabular-nums text-[#efe4cf] font-semibold">
-                Wave {hud.wave}
+                <span className="text-[#f87171]">A:{hud.teamAAlive ?? 0}</span>
+                {' vs '}
+                <span className="text-[#60a5fa]">B:{hud.teamBAlive ?? 0}</span>
               </span>
             )}
-            <span className="tabular-nums text-[#efe4cf]">
-              Score <strong className="text-[#e6c373]">{hud.score}</strong>
-            </span>
+
+            {isFfa && (
+              <span className="tabular-nums text-[#efe4cf] font-semibold">
+                Alive {hud.ffaAliveCount ?? 0}/{hud.ffaTotalCount ?? 0}
+              </span>
+            )}
+
+            {isKota && (
+              <span className="tabular-nums font-semibold">
+                <span className="text-[#f87171]">A {hud.teamAScore ?? 0}</span>
+                {' / '}
+                <span className="text-[#60a5fa]">B {hud.teamBScore ?? 0}</span>
+                <span className="text-[#9b8d77] ml-1.5">/{hud.kotaTargetScore ?? 100}</span>
+              </span>
+            )}
+
+            {!isKota && (
+              <span className="tabular-nums text-[#efe4cf]">
+                Kills <strong className="text-[#e6c373]">{hud.kills}</strong>
+              </span>
+            )}
+
             <span className="tabular-nums text-[#a69882]">
-              {Math.floor(hud.elapsedTime)}s
+              {isKota && hud.kotaTimeRemainingSec !== undefined
+                ? `${hud.kotaTimeRemainingSec}s`
+                : `${Math.floor(hud.elapsedTime)}s`}
             </span>
+
+            {hud.isMultiplayer && hud.networkPingMs !== null && hud.networkPingMs !== undefined && (
+              <span className="flex items-center gap-1 text-[#84cc16] tabular-nums">
+                <Wifi className="w-3 h-3" />
+                {hud.networkPingMs}ms
+              </span>
+            )}
           </div>
+
+          {isKota && (
+            <div
+              className={`px-3 py-0.5 rounded border text-[11px] font-semibold uppercase tracking-wider ${
+                hud.kotaContested
+                  ? 'bg-[#3b2912]/90 border-[#d97706] text-[#fcd34d]'
+                  : hud.kotaZoneOwnerTeam === 0
+                    ? 'bg-[#3b1515]/90 border-[#dc2626] text-[#fca5a5]'
+                    : hud.kotaZoneOwnerTeam === 1
+                      ? 'bg-[#15263d]/90 border-[#3b82f6] text-[#93c5fd]'
+                      : 'bg-[#14110f]/90 border-[#4a3b2c] text-[#a69882]'
+              }`}
+            >
+              {hud.kotaContested
+                ? 'Zone Contested'
+                : hud.kotaZoneOwnerTeam === 0
+                  ? 'Team A Holding Ring'
+                  : hud.kotaZoneOwnerTeam === 1
+                    ? 'Team B Holding Ring'
+                    : 'Center Ring Neutral'}
+            </div>
+          )}
+
           {hud.statusText && (
-            <div className="mt-2 px-3 py-1 rounded bg-[#1a1411]/95 border border-[#7c5c2b] text-xs font-medieval text-[#f2e8d5] tracking-wide">
+            <div className="px-3 py-1 rounded bg-[#1a1411]/95 border border-[#7c5c2b] text-xs font-medieval text-[#f2e8d5] tracking-wide">
               {hud.statusText}
             </div>
           )}
@@ -326,26 +393,34 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </button>
           </div>
 
-          {/* Opponent Health Bars */}
-          <div className="flex flex-col gap-1.5 w-48 sm:w-56">
-            {opponents.map((opp) => {
+          {/* Opponent Health Bars (compact scrollable when >3 fighters) */}
+          <div
+            className={`flex flex-col gap-1 w-44 sm:w-56 ${
+              compactRoster ? 'max-h-40 overflow-y-auto pr-0.5' : ''
+            }`}
+          >
+            {opponents.slice(0, isTouchDevice ? 4 : 9).map((opp) => {
               const ohp = Math.max(0, Math.min(100, (opp.health / opp.maxHealth) * 100));
+              const isTeamA = opp.teamId === 0;
               return (
                 <div
                   key={opp.id}
-                  className="bg-[#14110f]/90 border border-[#4a3b2c] rounded px-2.5 py-1.5"
+                  className="bg-[#14110f]/90 border border-[#4a3b2c] rounded px-2 py-1"
                 >
-                  <div className="flex items-center justify-between text-[11px] mb-1">
+                  <div className="flex items-center justify-between text-[10px] mb-0.5">
                     <span className="font-medieval font-semibold text-[#e7dec8] truncate">
+                      {isTeamMode ? (isTeamA ? '[A] ' : '[B] ') : ''}
                       {opp.name}
                     </span>
-                    <span className="tabular-nums text-[#cf665b] font-semibold ml-1">
-                      {opp.isDead ? 'FALLEN' : `${opp.health}`}
+                    <span className="tabular-nums text-[#cf665b] font-semibold ml-1 shrink-0">
+                      {opp.isDead ? 'KO' : `${opp.health}`}
                     </span>
                   </div>
-                  <div className="h-2 bg-[#2a1d1a] rounded-sm overflow-hidden">
+                  <div className="h-1.5 bg-[#2a1d1a] rounded-sm overflow-hidden">
                     <div
-                      className="h-full bg-[#b91c1c] transition-[width] duration-100"
+                      className={`h-full transition-[width] duration-100 ${
+                        isTeamMode && isTeamA ? 'bg-[#3b82f6]' : 'bg-[#b91c1c]'
+                      }`}
                       style={{ width: `${ohp}%` }}
                     />
                   </div>
@@ -356,35 +431,39 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
-      {/* Subtle Center Crosshair & Contextual Weapon Pickup Prompt */}
-      <div className="flex flex-col items-center justify-center">
-        <div className="w-1.5 h-1.5 rounded-full bg-[#e7dec8]/60" />
-        {hud.nearbyWeapon && !player.isDead && (!player.rightWeapon || !player.leftWeapon) && (
-          <div className="mt-4 px-3 py-1 rounded bg-[#14110f]/95 border border-[#c89b3c] text-[11px] text-[#f2e8d5]">
-            Press{' '}
-            {!player.rightWeapon && (
-              <>
-                <strong>E</strong> (Right)
-              </>
-            )}
-            {!player.rightWeapon && !player.leftWeapon ? ' or ' : ''}
-            {!player.leftWeapon && (
-              <>
-                <strong>G</strong> (Left)
-              </>
-            )}{' '}
-            to pick up{' '}
-            <span className="text-[#e6c373] font-semibold">
-              {WEAPON_CATALOG[hud.nearbyWeapon].label}
-            </span>
-          </div>
-        )}
-        {player.isKnockedDown && !player.isDead && (
-          <div className="mt-2 px-3 py-1 rounded bg-[#7f1d1d]/90 border border-[#c89b3c] text-xs font-medieval text-[#f8efe0]">
-            KNOCKED DOWN — Recovering balance...
-          </div>
-        )}
-      </div>
+      {/* Subtle Center Crosshair & Contextual Weapon Pickup Prompt (hidden while spectating) */}
+      {!isSpectating ? (
+        <div className="flex flex-col items-center justify-center">
+          <div className="w-1.5 h-1.5 rounded-full bg-[#e7dec8]/60" />
+          {hud.nearbyWeapon && !player.isDead && (!player.rightWeapon || !player.leftWeapon) && (
+            <div className="mt-4 px-3 py-1 rounded bg-[#14110f]/95 border border-[#c89b3c] text-[11px] text-[#f2e8d5]">
+              Press{' '}
+              {!player.rightWeapon && (
+                <>
+                  <strong>E</strong> (Right)
+                </>
+              )}
+              {!player.rightWeapon && !player.leftWeapon ? ' or ' : ''}
+              {!player.leftWeapon && (
+                <>
+                  <strong>G</strong> (Left)
+                </>
+              )}{' '}
+              to pick up{' '}
+              <span className="text-[#e6c373] font-semibold">
+                {WEAPON_CATALOG[hud.nearbyWeapon].label}
+              </span>
+            </div>
+          )}
+          {player.isKnockedDown && !player.isDead && (
+            <div className="mt-2 px-3 py-1 rounded bg-[#7f1d1d]/90 border border-[#c89b3c] text-xs font-medieval text-[#f8efe0]">
+              KNOCKED DOWN — Recovering balance...
+            </div>
+          )}
+        </div>
+      ) : (
+        <div />
+      )}
 
       {/* Bottom Telemetry (only when toggled on in Settings) */}
       <div className="flex justify-between items-end">

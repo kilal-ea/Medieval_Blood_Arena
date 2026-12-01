@@ -12,7 +12,8 @@ export type AIState =
   | 'BLOCK_PARRY'
   | 'DODGE'
   | 'RECOVER'
-  | 'SEEK_WEAPON';
+  | 'SEEK_WEAPON'
+  | 'CAPTURE_ZONE';
 
 export interface AIConfig {
   aggression: number; // 0.3 .. 1.0
@@ -21,11 +22,40 @@ export interface AIConfig {
   preferredRange: number;
 }
 
+export interface AIUpdateOptions {
+  allFighters?: Iterable<ActiveRagdoll>;
+  kotaTargetPos?: THREE.Vector3 | null;
+  kotaZoneOwnerTeam?: number | null;
+  kotaZoneRadius?: number;
+  passive?: boolean;
+}
+
 const _selfPos = new THREE.Vector3();
 const _targetPos = new THREE.Vector3();
 const _toTarget = new THREE.Vector3();
 const _side = new THREE.Vector3();
 const _wpPos = new THREE.Vector3();
+const _otherPos = new THREE.Vector3();
+
+export function findNearestEnemy(
+  self: ActiveRagdoll,
+  fighters: Iterable<ActiveRagdoll>,
+): ActiveRagdoll | null {
+  self.getPosition(_selfPos);
+  let best: ActiveRagdoll | null = null;
+  let bestDistSq = Infinity;
+  for (const other of fighters) {
+    if (other === self || other.isDead) continue;
+    if (other.teamId === self.teamId) continue;
+    other.getPosition(_otherPos);
+    const dSq = _selfPos.distanceToSquared(_otherPos);
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      best = other;
+    }
+  }
+  return best;
+}
 
 export class FighterAI {
   public state: AIState = 'APPROACH';
@@ -47,9 +77,10 @@ export class FighterAI {
 
   public update(
     dt: number,
-    target: ActiveRagdoll | null,
+    explicitTarget: ActiveRagdoll | null,
     allWeapons: WeaponInstance[],
     physics: PhysicsWorld,
+    options?: AIUpdateOptions,
   ): FighterControlIntent {
     const intent: FighterControlIntent = {
       moveX: 0,
@@ -75,12 +106,70 @@ export class FighterAI {
       return intent;
     }
 
+    const target =
+      options?.allFighters
+        ? findNearestEnemy(this.fighter, options.allFighters)
+        : explicitTarget && !explicitTarget.isDead && explicitTarget.teamId !== this.fighter.teamId
+          ? explicitTarget
+          : null;
+
+    this.fighter.getPosition(_selfPos);
+
+    if (options?.passive) {
+      if (target) {
+        target.getPosition(_targetPos);
+        _toTarget.copy(_targetPos).sub(_selfPos);
+        _toTarget.y = 0;
+        if (_toTarget.lengthSq() > 0.01) {
+          _toTarget.normalize();
+          this.facingYaw = Math.atan2(-_toTarget.x, -_toTarget.z);
+          intent.facingYaw = this.facingYaw;
+          intent.arm.aimYaw = this.facingYaw;
+        }
+      }
+      this.state = 'CIRCLE';
+      return intent;
+    }
+
+    // King of the Arena objective steering when zone is unowned / enemy-held and no enemy is close
+    if (options?.kotaTargetPos) {
+      const zonePos = options.kotaTargetPos;
+      const zoneRadius = options.kotaZoneRadius ?? 4.2;
+      const distToZone = Math.hypot(_selfPos.x - zonePos.x, _selfPos.z - zonePos.z);
+      let enemyDist = Infinity;
+      if (target) {
+        target.getPosition(_targetPos);
+        enemyDist = Math.hypot(_targetPos.x - _selfPos.x, _targetPos.z - _selfPos.z);
+      }
+      const needZone =
+        options.kotaZoneOwnerTeam !== this.fighter.teamId &&
+        distToZone > zoneRadius * 0.72 &&
+        enemyDist > 3.6;
+
+      if (needZone) {
+        this.state = 'CAPTURE_ZONE';
+        _toTarget.set(zonePos.x - _selfPos.x, 0, zonePos.z - _selfPos.z);
+        if (_toTarget.lengthSq() > 0.01) {
+          _toTarget.normalize();
+          const desiredYaw = Math.atan2(-_toTarget.x, -_toTarget.z);
+          let yawDiff = desiredYaw - this.facingYaw;
+          while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+          while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+          this.facingYaw += yawDiff * Math.min(1, dt * 6);
+          intent.facingYaw = this.facingYaw;
+          intent.arm.aimYaw = this.facingYaw;
+          intent.moveX = _toTarget.x * 0.92;
+          intent.moveZ = _toTarget.z * 0.92;
+        }
+        return intent;
+      }
+    }
+
     if (!target || target.isDead) {
       this.state = 'CIRCLE';
       return intent;
     }
 
-    this.fighter.getPosition(_selfPos);
     target.getPosition(_targetPos);
     _toTarget.copy(_targetPos).sub(_selfPos);
     _toTarget.y = 0;
@@ -105,11 +194,11 @@ export class FighterAI {
     this.stateTimer -= dt;
     this.decisionCooldown -= dt;
 
-    const isUnarmed =
-      !this.fighter.armController.rightWeapon && !this.fighter.armController.leftWeapon;
-    const effectiveRange = isUnarmed
-      ? Math.min(this.config.preferredRange, 1.15)
-      : this.config.preferredRange;
+    const rightWep = this.fighter.armController.rightWeapon;
+    const leftWep = this.fighter.armController.leftWeapon;
+    const isUnarmed = !rightWep && !leftWep;
+    const weaponPreferred = rightWep ? rightWep.spec.preferredAiRange : this.config.preferredRange;
+    const effectiveRange = isUnarmed ? Math.min(this.config.preferredRange, 1.15) : weaponPreferred;
 
     if (isUnarmed) {
       intent.arm.rightHandPose = 'fist';
@@ -117,7 +206,7 @@ export class FighterAI {
     }
 
     // 1. Disarmed check: seek nearest dropped weapon (if none exists, keep unarmed brawl)
-    if (!this.fighter.armController.rightWeapon) {
+    if (!rightWep) {
       const nearby = this.fighter.armController.findNearestGrabbableWeapon(
         allWeapons,
         'right',
@@ -162,7 +251,7 @@ export class FighterAI {
     // 2. React to incoming attacks from target
     const targetWeapon = target.armController.rightWeapon;
     const incomingThreat =
-      dist < 2.65 &&
+      dist < 2.85 &&
       targetWeapon !== null &&
       targetWeapon.sweetSpotVelocity.lengthSq() > 10;
 
@@ -185,14 +274,21 @@ export class FighterAI {
     }
 
     // 3. State Transitions & Physical Steering
+    const preferThrust =
+      rightWep?.type === 'spear' || rightWep?.type === 'halberd'
+        ? 0.62
+        : isUnarmed
+          ? 0.45
+          : 0.28;
+
     if (this.stateTimer <= 0) {
       if (dist > effectiveRange + 0.85) {
         this.state = 'APPROACH';
         this.stateTimer = 0.35;
-      } else if (this.state === 'WINDUP' && dist < effectiveRange + 0.9) {
-        this.state = Math.random() < (isUnarmed ? 0.45 : 0.28) ? 'THRUST' : 'STRIKE';
+      } else if (this.state === 'WINDUP' && dist < effectiveRange + 0.95) {
+        this.state = Math.random() < preferThrust ? 'THRUST' : 'STRIKE';
         this.stateTimer = 0.34;
-      } else if (dist <= effectiveRange + 0.45) {
+      } else if (dist <= effectiveRange + 0.5) {
         const roll = Math.random();
         if (roll < this.config.aggression * 0.72 && this.fighter.stamina > 20) {
           this.state = 'WINDUP';
@@ -213,6 +309,9 @@ export class FighterAI {
       }
     }
 
+    const dualWield =
+      leftWep !== null && !leftWep.spec.isShield && !rightWep?.spec.twoHanded;
+
     switch (this.state) {
       case 'APPROACH': {
         intent.moveX = _toTarget.x * 0.9 + _side.x * this.circleDir * 0.22;
@@ -229,7 +328,7 @@ export class FighterAI {
       case 'WINDUP': {
         intent.moveX = _toTarget.x * 0.25 + _side.x * this.circleDir * 0.35;
         intent.moveZ = _toTarget.z * 0.25 + _side.z * this.circleDir * 0.35;
-        if (isUnarmed && this.swingDir < 0) {
+        if ((isUnarmed || dualWield) && this.swingDir < 0) {
           intent.arm.leftManipActive = true;
           intent.arm.leftSwingX = -0.68;
           intent.arm.leftSwingY = 0.25 + this.swingPitch * 0.25;
@@ -244,7 +343,7 @@ export class FighterAI {
         const progress = 1 - Math.max(0, this.stateTimer / 0.34);
         intent.moveX = _toTarget.x * 0.65;
         intent.moveZ = _toTarget.z * 0.65;
-        if (isUnarmed && this.swingDir < 0) {
+        if ((isUnarmed || dualWield) && this.swingDir < 0) {
           intent.arm.leftManipActive = true;
           intent.arm.leftPunchActive = true;
           intent.arm.leftThrustActive = true;
@@ -262,7 +361,7 @@ export class FighterAI {
       case 'THRUST': {
         intent.moveX = _toTarget.x * 0.85;
         intent.moveZ = _toTarget.z * 0.85;
-        if (isUnarmed && this.swingDir < 0) {
+        if ((isUnarmed || dualWield) && this.swingDir < 0) {
           intent.arm.leftPunchActive = true;
           intent.arm.leftThrustActive = true;
           intent.arm.leftManipActive = true;

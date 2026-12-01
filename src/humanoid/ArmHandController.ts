@@ -1010,15 +1010,27 @@ export class ArmHandController {
     const stance =
       weaponType === 'longsword'
         ? wp.combatStances.longsword
-        : weaponType === 'arming_sword'
-          ? hasShield
-            ? wp.combatStances.armingSwordWithShield
-            : wp.combatStances.armingSwordSolo
-          : weaponType === 'battle_axe'
-            ? wp.combatStances.battleAxe
-            : weaponType === 'mace'
-              ? wp.combatStances.mace
-              : wp.combatStances.unarmedRight;
+        : weaponType === 'greatsword'
+          ? wp.combatStances.greatsword
+          : weaponType === 'spear'
+            ? wp.combatStances.spear
+            : weaponType === 'halberd'
+              ? wp.combatStances.halberd
+              : weaponType === 'war_hammer'
+                ? wp.combatStances.warHammer
+                : weaponType === 'flail'
+                  ? wp.combatStances.flail
+                  : weaponType === 'dual_daggers'
+                    ? wp.combatStances.dualDaggers
+                    : weaponType === 'arming_sword'
+                      ? hasShield
+                        ? wp.combatStances.armingSwordWithShield
+                        : wp.combatStances.armingSwordSolo
+                      : weaponType === 'battle_axe'
+                        ? wp.combatStances.battleAxe
+                        : weaponType === 'mace'
+                          ? wp.combatStances.mace
+                          : wp.combatStances.unarmedRight;
 
     const stancePosX = stance.pos[0];
     const stancePosY = stance.pos[1] + input.aimPitch * 0.14;
@@ -1152,11 +1164,13 @@ export class ArmHandController {
 
     // 2. Smooth in CHEST-LOCAL space with weapon inertia responsiveness & torso/spine clearance
     const inertiaScale = 1 / (1 + extraInertia * wp.weaponInertiaFilterGain);
+    const swingSpeedMult = this.rightWeapon?.spec.swingSpeedMult ?? 1.0;
     const maxTargetSpeed =
       THREE.MathUtils.lerp(wp.maxHandSpeedNormal, wp.maxHandSpeedDynamic, dynamicIntensity) *
-      (0.84 + 0.16 * inertiaScale);
-    const posAlpha = 1 - Math.exp(-wp.handPosFilterHz * (0.78 + 0.22 * inertiaScale) * dt);
-    const rotAlpha = 1 - Math.exp(-wp.handRotFilterHz * (0.68 + 0.32 * inertiaScale) * dt);
+      (0.84 + 0.16 * inertiaScale) *
+      (0.85 + 0.15 * swingSpeedMult);
+    const posAlpha = 1 - Math.exp(-wp.handPosFilterHz * (0.78 + 0.22 * inertiaScale) * swingSpeedMult * dt);
+    const rotAlpha = 1 - Math.exp(-wp.handRotFilterHz * (0.68 + 0.32 * inertiaScale) * swingSpeedMult * dt);
 
     if (!this.hasFilterR) {
       this.filteredLocalPosR.copy(_rawLocalPos);
@@ -1518,7 +1532,12 @@ export class ArmHandController {
         edgeRoll = -1.25 + lRoll * 0.4;
       }
     } else if (hasShield) {
-      const sr = wp.combatStances.shieldReady;
+      const sr =
+        this.leftWeapon?.type === 'buckler'
+          ? wp.combatStances.bucklerReady
+          : this.leftWeapon?.type === 'heavy_shield'
+            ? wp.combatStances.heavyShieldReady
+            : wp.combatStances.shieldReady;
       _rawLocalPos.set(
         sr.pos[0],
         sr.pos[1] + input.aimPitch * 0.08 + strideY,
@@ -1528,13 +1547,44 @@ export class ArmHandController {
       edgeRoll = sr.roll;
     } else if (hasOffhandWeapon) {
       const oh = wp.combatStances.offhandReady;
+      const counterSwayX = -THREE.MathUtils.clamp(input.swingX, -1, 1) * 0.18;
+      const counterSwayY = THREE.MathUtils.clamp(input.swingY, -1, 1) * 0.14;
+      const lungeZ = input.thrustActive ? 0.14 : input.attackHeld ? 0.08 : 0;
       _rawLocalPos.set(
-        oh.pos[0],
-        oh.pos[1] + input.aimPitch * 0.12 + strideY,
-        oh.pos[2] + strideZ + swingCounterZ * 0.5,
+        oh.pos[0] + counterSwayX * 0.65,
+        oh.pos[1] + input.aimPitch * 0.12 + strideY + counterSwayY,
+        oh.pos[2] + strideZ + swingCounterZ * 0.7 + lungeZ,
       );
-      _rawLocalDir.set(0.18, 0.96, 0.72);
-      edgeRoll = oh.roll;
+      _rawLocalDir.set(0.18 + counterSwayX * 0.9, 0.72 + counterSwayY, 0.92);
+      edgeRoll = oh.roll + counterSwayX * 0.5;
+    } else if (
+      CONTROL_TUNING.features.twoHandedGrip &&
+      this.rightWeapon?.spec.twoHanded &&
+      this.rightWeapon.spec.secondGripLocalY !== undefined &&
+      !leftManipBlend &&
+      !input.defendHeld &&
+      !this.rightWeapon.isEmbedded
+    ) {
+      // Coordinated two-handed grip: left hand smoothly tracks the secondary grip anchor along the shaft/hilt
+      const wpPos = this.rightWeapon.body.translation();
+      const wpQuat = this.rightWeapon.body.rotation();
+      _wpPos.set(0, this.rightWeapon.spec.secondGripLocalY, 0);
+      _weaponWorldQuat.set(wpQuat.x, wpQuat.y, wpQuat.z, wpQuat.w);
+      _handDiff.set(wpPos.x, wpPos.y, wpPos.z);
+      _wpPos.applyQuaternion(_weaponWorldQuat).add(_handDiff);
+      _deltaTarget.copy(_wpPos).sub(_chestPos);
+      _rawLocalPos.set(
+        _deltaTarget.dot(_right),
+        _deltaTarget.dot(_up),
+        _deltaTarget.dot(_forward),
+      );
+      _weaponDir.set(0, 1, 0).applyQuaternion(_weaponWorldQuat);
+      _rawLocalDir.set(
+        _weaponDir.dot(_right),
+        _weaponDir.dot(_up),
+        _weaponDir.dot(_forward),
+      );
+      edgeRoll = wp.combatStances.offhandReady.roll;
     } else if (leftManipBlend > 0.01) {
       // Symmetrical independent left-arm 3D shoulder spherical workspace (sideSign = -1)
       // Negative lx moves left hand outward/rear behind left shoulder; positive lx crosses toward chest.

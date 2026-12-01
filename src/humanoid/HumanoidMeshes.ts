@@ -1,15 +1,26 @@
 import * as THREE from 'three';
-import type { BodyPartId } from '../core/types';
+import type { ArmorTier, BodyPartId, BootStyle, GauntletStyle, HeraldryEmblem } from '../core/types';
 import { getFighterTextures } from '../environments/ProceduralTextures';
 
-export type HelmStyle = 'barbute' | 'spangenhelm' | 'kettle' | 'sallet' | 'open';
+export type HelmStyle =
+  | 'barbute'
+  | 'spangenhelm'
+  | 'kettle'
+  | 'sallet'
+  | 'viking_horned'
+  | 'greathelm'
+  | 'open';
 export type BeardStyle = 'none' | 'stubble' | 'goatee' | 'full';
 
 export interface FighterAppearance {
   tunicColor: number;
   metalTint: number;
   armorTier: 'light' | 'medium' | 'heavy';
+  armorStyle?: ArmorTier;
   helmStyle?: HelmStyle;
+  gauntletStyle?: GauntletStyle;
+  bootStyle?: BootStyle;
+  heraldryEmblem?: HeraldryEmblem;
   skinTone?: number;
   hairColor?: number;
   beardStyle?: BeardStyle;
@@ -688,6 +699,57 @@ export function createSegmentMesh(
         const crest = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.028, 0.18), brass);
         crest.position.set(0, 0.125, 0.012);
         group.add(crest);
+      } else if (helmStyle === 'viking_horned') {
+        // Norse Spangenhelm with curved iron rim, nasal guard & swept horns
+        const bowl = new THREE.Mesh(
+          new THREE.SphereGeometry(0.105, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
+          darkIron,
+        );
+        bowl.scale.set(0.93, 1.02, 1.06);
+        bowl.position.set(0, 0.022, 0.004);
+        group.add(bowl);
+
+        const browBand = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.024, 14), brass);
+        browBand.scale.set(0.93, 1, 1.06);
+        browBand.position.set(0, 0.028, 0.004);
+        group.add(browBand);
+
+        const nasal = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.055, 0.014), steel);
+        nasal.position.set(0, 0.002, -0.102);
+        group.add(nasal);
+
+        const hornMat = new THREE.MeshStandardMaterial({
+          color: 0xd9cdb2,
+          metalness: 0.08,
+          roughness: 0.65,
+        });
+        for (const side of [-1, 1]) {
+          const hornBase = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.13, 8), hornMat);
+          hornBase.position.set(side * 0.11, 0.085, 0.0);
+          hornBase.rotation.z = -side * 0.72;
+          hornBase.rotation.x = -0.18;
+          const hornTip = new THREE.Mesh(new THREE.ConeGeometry(0.013, 0.085, 8), darkIron);
+          hornTip.position.set(side * 0.155, 0.142, -0.015);
+          hornTip.rotation.z = -side * 0.25;
+          group.add(hornBase, hornTip);
+        }
+      } else if (helmStyle === 'greathelm') {
+        // Cylindrical flat-topped crusader Greathelm with open eye-slit & brass cross
+        const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.108, 0.112, 0.2, 14), steel);
+        drum.scale.set(0.92, 1, 1.04);
+        drum.position.set(0, 0.014, 0.004);
+        group.add(drum);
+
+        const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.108, 0.028, 14), steel);
+        crown.scale.set(0.92, 1, 1.04);
+        crown.position.set(0, 0.118, 0.004);
+        group.add(crown);
+
+        const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.16, 0.014), brass);
+        crossV.position.set(0, 0.01, -0.112);
+        const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.018, 0.014), brass);
+        crossH.position.set(0, 0.036, -0.112);
+        group.add(crossV, crossH);
       } else {
         // 'open' — veteran unhelmeted fighter with forged brow circlet
         const circlet = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.007, 6, 16), brass);
@@ -777,6 +839,46 @@ export function createSegmentMesh(
       baldric.rotation.y = Math.PI * 0.5;
       baldric.rotation.x = 0.52;
       group.add(baldric);
+
+      // Fur mantle trim for barbarian / viking styles
+      if (appearance.armorStyle === 'fur_plate') {
+        const furMat = new THREE.MeshStandardMaterial({
+          color: 0x4b382a,
+          metalness: 0.02,
+          roughness: 0.96,
+        });
+        const furMantle = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.036, 7, 14), furMat);
+        furMantle.rotation.x = Math.PI * 0.5;
+        furMantle.scale.set(1.22, 0.92, 1);
+        furMantle.position.set(0, 0.115, 0.005);
+        group.add(furMantle);
+      } else if (appearance.armorStyle === 'brigandine') {
+        for (let r = -1; r <= 1; r++) {
+          const stud = new THREE.Mesh(new THREE.SphereGeometry(0.009, 6, 6), brass);
+          stud.position.set(r * 0.055, 0.035, -0.126);
+          group.add(stud);
+        }
+      }
+
+      // Chest heraldry emblem medallion
+      if (appearance.heraldryEmblem && appearance.heraldryEmblem !== 'none') {
+        const crestPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.032, 0.012, 8), brass);
+        crestPlate.rotation.x = Math.PI * 0.5;
+        crestPlate.position.set(0, 0.025, -0.13);
+        group.add(crestPlate);
+        if (appearance.heraldryEmblem === 'cross') {
+          const v = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.056, 0.012), trimCloth);
+          v.position.set(0, 0.025, -0.134);
+          const h = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.012, 0.012), trimCloth);
+          h.position.set(0, 0.032, -0.134);
+          group.add(v, h);
+        } else {
+          const badge = new THREE.Mesh(new THREE.OctahedronGeometry(0.022, 0), trimCloth);
+          badge.scale.set(1, 1, 0.5);
+          badge.position.set(0, 0.025, -0.136);
+          group.add(badge);
+        }
+      }
       break;
     }
 
@@ -935,8 +1037,19 @@ export function createSegmentMesh(
       // With palm facing forward (-Z), right thumb sits on +X and left thumb sits on -X.
       // NOTE: Keep thumb as ONLY direct CapsuleGeometry child on handL/handR for TEST V parity!
       const sideSign = partId === 'handR' ? 1 : -1;
-      const palmMat = appearance.armorTier === 'light' ? leather : darkIron;
-      const plateMat = appearance.armorTier === 'light' ? leather : steel;
+      const gStyle = appearance.gauntletStyle;
+      const palmMat =
+        gStyle === 'leather' || (!gStyle && appearance.armorTier === 'light') ? leather : darkIron;
+      const plateMat =
+        gStyle === 'leather'
+          ? leather
+          : gStyle === 'mail'
+            ? chainmail
+            : gStyle === 'plate'
+              ? steel
+              : appearance.armorTier === 'light'
+                ? leather
+                : steel;
 
       const palm = new THREE.Mesh(geos.palmGeo, palmMat);
       group.add(palm);
@@ -1032,7 +1145,9 @@ export function createSegmentMesh(
     case 'footL':
     case 'footR': {
       const bootMat = leather;
-      const sabatonMat = appearance.armorTier === 'heavy' ? steel : darkIron;
+      const bStyle = appearance.bootStyle;
+      const sabatonMat =
+        bStyle === 'greaves' || (!bStyle && appearance.armorTier === 'heavy') ? steel : darkIron;
 
       // Sculpted sole + heel + arched leather/sabaton boot vamp
       const sole = new THREE.Mesh(new THREE.BoxGeometry(0.104, 0.022, 0.214), darkIron);
@@ -1046,7 +1161,7 @@ export function createSegmentMesh(
 
       const vamp = new THREE.Mesh(
         geos.bootVampLathe,
-        appearance.armorTier === 'heavy' ? sabatonMat : bootMat,
+        bStyle === 'greaves' || (!bStyle && appearance.armorTier === 'heavy') ? sabatonMat : bootMat,
       );
       vamp.rotation.x = Math.PI * 0.45;
       vamp.scale.set(1.06, 1, 0.66);
@@ -1062,6 +1177,18 @@ export function createSegmentMesh(
       instepStrap.scale.set(1.04, 0.72, 1);
       instepStrap.position.set(0, 0.014, 0.008);
       group.add(instepStrap);
+
+      if (bStyle === 'fur') {
+        const furMat = new THREE.MeshStandardMaterial({
+          color: 0x513b2c,
+          metalness: 0.02,
+          roughness: 0.95,
+        });
+        const furTrim = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.016, 6, 12), furMat);
+        furTrim.rotation.x = Math.PI * 0.5;
+        furTrim.position.set(0, 0.032, 0.015);
+        group.add(furTrim);
+      }
       break;
     }
   }

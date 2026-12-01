@@ -5,6 +5,8 @@ export interface ArenaTextureSet {
   sandColor: THREE.CanvasTexture;
   woodColor: THREE.CanvasTexture;
   grassColor: THREE.CanvasTexture;
+  snowColor?: THREE.CanvasTexture;
+  darkStoneColor?: THREE.CanvasTexture;
 }
 
 export function createProceduralTextures(maxAnisotropy: number): ArenaTextureSet {
@@ -12,7 +14,9 @@ export function createProceduralTextures(maxAnisotropy: number): ArenaTextureSet
   const sandColor = makeSandDirtTexture(maxAnisotropy);
   const woodColor = makeTimberTexture(maxAnisotropy);
   const grassColor = makeGrassEarthTexture(maxAnisotropy);
-  return { stoneColor, sandColor, woodColor, grassColor };
+  const snowColor = makeSnowTexture(maxAnisotropy);
+  const darkStoneColor = makeDarkStoneTexture(maxAnisotropy);
+  return { stoneColor, sandColor, woodColor, grassColor, snowColor, darkStoneColor };
 }
 
 function makeStoneFlagstoneTexture(aniso: number): THREE.CanvasTexture {
@@ -155,6 +159,64 @@ function makeGrassEarthTexture(aniso: number): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(24, 24);
+  tex.anisotropy = aniso;
+  return tex;
+}
+
+function makeSnowTexture(aniso: number): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededNoise(60191);
+
+  ctx.fillStyle = '#cad6e3';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 3600; i++) {
+    ctx.fillStyle = rand() > 0.48 ? 'rgba(244, 249, 255, 0.35)' : 'rgba(136, 158, 182, 0.22)';
+    ctx.fillRect(rand() * size, rand() * size, 2 + rand() * 5, 2 + rand() * 4);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(10, 10);
+  tex.anisotropy = aniso;
+  return tex;
+}
+
+function makeDarkStoneTexture(aniso: number): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededNoise(71043);
+
+  ctx.fillStyle = '#2d2f34';
+  ctx.fillRect(0, 0, size, size);
+
+  const rows = 6;
+  const cols = 4;
+  const rowH = size / rows;
+  const colW = size / cols;
+  for (let r = 0; r < rows; r++) {
+    const off = (r % 2) * (colW * 0.5);
+    for (let c = -1; c <= cols; c++) {
+      const shade = 44 + Math.floor(rand() * 20);
+      ctx.fillStyle = `rgb(${shade}, ${shade + 2}, ${shade + 6})`;
+      ctx.fillRect(c * colW + off + 2, r * rowH + 2, colW - 4, rowH - 4);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(8, 8);
   tex.anisotropy = aniso;
   return tex;
 }

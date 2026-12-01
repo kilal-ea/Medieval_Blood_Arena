@@ -75,6 +75,7 @@ export class InputManager {
   private instantLeftSwingSpeed = 0;
 
   private unarmedMode = false;
+  private spectatorMode = false;
   private activeUnarmedHand: HandSide = 'right';
 
   private freeLookToggled = false;
@@ -138,6 +139,13 @@ export class InputManager {
       this.activeUnarmedHand = 'right';
       this.mobileLeftHandActive = false;
       this.mobileLeftThrustHeld = false;
+    }
+  }
+
+  public setSpectatorMode(spectating: boolean): void {
+    this.spectatorMode = spectating;
+    if (spectating && this.pointerLocked) {
+      this.exitPointerLock();
     }
   }
 
@@ -366,7 +374,12 @@ export class InputManager {
     this.prevClientX = e.clientX;
     this.prevClientY = e.clientY;
 
-    if (e.button === 0 && !this.pointerLocked && this.settings.cameraMode !== 'free_cursor') {
+    if (
+      e.button === 0 &&
+      !this.spectatorMode &&
+      !this.pointerLocked &&
+      this.settings.cameraMode !== 'free_cursor'
+    ) {
       this.requestPointerLock();
     } else if (e.button === 1) {
       const dualHeld = this.unarmedMode && this.keys.has(this.bindings.dualHand);
@@ -413,9 +426,11 @@ export class InputManager {
     if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return;
 
     const rmbHeld = this.mouseButtons.has(2);
+    const lmbHeld = this.mouseButtons.has(0);
     const mmbHeld = this.mouseButtons.has(1);
-    const isCameraOrbit =
-      rmbHeld || (this.settings.cameraMode === 'toggle_c' && this.freeLookToggled);
+    const isCameraOrbit = this.spectatorMode
+      ? rmbHeld || lmbHeld || this.pointerLocked
+      : rmbHeld || (this.settings.cameraMode === 'toggle_c' && this.freeLookToggled);
 
     if (isCameraOrbit) {
       const camSens = (this.settings.cameraSensitivity ?? 1.0) * this.sensitivity;
@@ -671,6 +686,45 @@ export class InputManager {
     this.recoverLatch = false;
 
     return snap;
+  }
+
+  public consumeSpectatorFreeInput(): {
+    moveX: number;
+    moveY: number;
+    elevate: number;
+    yawDelta: number;
+    pitchDelta: number;
+    boost: boolean;
+  } {
+    const kb = this.bindings;
+    let moveX = this.mobileMoveX;
+    let moveY = this.mobileMoveY;
+    if (this.keys.has(kb.moveForward)) moveY += 1;
+    if (this.keys.has(kb.moveBackward)) moveY -= 1;
+    if (this.keys.has(kb.moveRight)) moveX += 1;
+    if (this.keys.has(kb.moveLeft)) moveX -= 1;
+    const mag = Math.hypot(moveX, moveY);
+    if (mag > 1) {
+      moveX /= mag;
+      moveY /= mag;
+    }
+    let elevate = 0;
+    if (this.keys.has(kb.jump) || this.keys.has('KeyE')) elevate += 1;
+    if (this.keys.has('ControlLeft') || this.keys.has('KeyQ') || this.keys.has('KeyC')) elevate -= 1;
+
+    const out = {
+      moveX,
+      moveY,
+      elevate,
+      yawDelta: this.yawDelta,
+      pitchDelta: this.pitchDelta,
+      boost: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+    };
+    this.yawDelta = 0;
+    this.pitchDelta = 0;
+    this.dodgeLatch = false;
+    this.jumpLatch = false;
+    return out;
   }
 
   public dispose(): void {

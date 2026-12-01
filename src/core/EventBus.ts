@@ -1,9 +1,15 @@
-import type { CombatEvent, MatchHudSnapshot, MatchResult } from './types';
+import type {
+  CombatEvent,
+  MatchHudSnapshot,
+  MatchResult,
+  ReplayPlaybackState,
+} from './types';
 
 export interface EngineEvents {
   hudUpdate: MatchHudSnapshot;
   matchEnded: MatchResult;
   combatEvent: CombatEvent;
+  replayUpdate: ReplayPlaybackState;
   pauseRequested: void;
 }
 

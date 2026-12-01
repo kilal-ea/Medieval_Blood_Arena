@@ -127,11 +127,11 @@ export const CONTROL_TUNING = {
     deceleration: 17.5,
     directionChangeAccel: 21.5,
     strideLength: 0.92,
-    stepHeight: 0.145,
+    stepHeight: 0.128,
     stepFrequencyMin: 1.15,
     stepFrequencyMax: 2.1,
     idlePelvisHeight: 0.87,
-    walkPelvisHeight: 0.892,
+    walkPelvisHeight: 0.895,
     verticalSupportMass: 68,
     verticalFeedforwardN: 540,
     pelvisFollowRate: 13.8,
@@ -228,6 +228,36 @@ export const CONTROL_TUNING = {
         dir: [-0.28, 1.05, 0.72] as [number, number, number],
         roll: -1.48,
       },
+      warHammer: {
+        pos: [0.18, 0.11, 0.37] as [number, number, number],
+        dir: [-0.26, 1.02, 0.74] as [number, number, number],
+        roll: -1.46,
+      },
+      greatsword: {
+        pos: [0.09, 0.1, 0.41] as [number, number, number],
+        dir: [-0.36, 0.98, 0.68] as [number, number, number],
+        roll: -1.42,
+      },
+      spear: {
+        pos: [0.16, 0.04, 0.36] as [number, number, number],
+        dir: [-0.12, 0.22, 0.98] as [number, number, number],
+        roll: -1.4,
+      },
+      halberd: {
+        pos: [0.14, 0.08, 0.38] as [number, number, number],
+        dir: [-0.18, 0.72, 0.84] as [number, number, number],
+        roll: -1.45,
+      },
+      flail: {
+        pos: [0.19, 0.12, 0.38] as [number, number, number],
+        dir: [-0.18, 0.92, 0.76] as [number, number, number],
+        roll: -1.42,
+      },
+      dualDaggers: {
+        pos: [0.17, 0.06, 0.4] as [number, number, number],
+        dir: [-0.16, 0.64, 0.96] as [number, number, number],
+        roll: -1.35,
+      },
       mace: {
         pos: [0.17, 0.085, 0.38] as [number, number, number],
         dir: [-0.24, 0.98, 0.78] as [number, number, number],
@@ -241,6 +271,16 @@ export const CONTROL_TUNING = {
       shieldReady: {
         pos: [-0.14, 0.065, 0.38] as [number, number, number],
         dir: [0.06, 0.95, 0.28] as [number, number, number],
+        roll: Math.PI - 0.22,
+      },
+      bucklerReady: {
+        pos: [-0.16, 0.085, 0.4] as [number, number, number],
+        dir: [0.08, 0.85, 0.45] as [number, number, number],
+        roll: Math.PI - 0.18,
+      },
+      heavyShieldReady: {
+        pos: [-0.12, 0.04, 0.37] as [number, number, number],
+        dir: [0.05, 0.96, 0.24] as [number, number, number],
         roll: Math.PI - 0.22,
       },
       shieldDefend: {

@@ -10,11 +10,12 @@ import {
   ALL_FIGHTERS_MASK,
   ALL_HELD_WEAPONS_MASK,
   CollisionBit,
+  getFighterCollisionConfig,
   makeCollisionGroups,
   type PhysicsWorld,
 } from '../physics/PhysicsWorld';
 import { CONTROL_TUNING } from '../controls/ControlTuning';
-import type { BodyPartId, FighterHudState } from '../core/types';
+import type { BodyPartId, CharacterArchetypeId, FighterHudState } from '../core/types';
 import { ANATOMY_SPECS, BODY_PART_ORDER, JOINT_LIMIT_SPECS } from './AnatomySpec';
 import { BodyState } from './BodyState';
 import { FighterDiagnostics } from '../debug/Diagnostics';
@@ -89,7 +90,14 @@ export class ActiveRagdoll {
   public readonly id: string;
   public readonly name: string;
   public readonly isPlayer: boolean;
+  public readonly teamId: number;
+  public readonly archetype: CharacterArchetypeId;
+  public readonly appearance: FighterAppearance;
   public readonly collisionBit: number;
+  public readonly useContactHooks: boolean;
+  public readonly moveSpeedMult: number;
+  public readonly staminaRegenMult: number;
+  public readonly balanceResist: number;
 
   public readonly bodies = {} as Record<BodyPartId, RAPIER.RigidBody>;
   public readonly colliders = {} as Record<BodyPartId, RAPIER.Collider>;
@@ -109,6 +117,10 @@ export class ActiveRagdoll {
   public isDead = false;
   public staggerTimer = 0;
   public gaitState: LocomotionGaitState = 'idle';
+  public damageDealt = 0;
+  public kills = 0;
+  public survivalTimeSec = 0;
+  public killedBy: string | null = null;
 
   private knockdownTimer = 0;
   private recoveryProgress = 0;
@@ -137,28 +149,40 @@ export class ActiveRagdoll {
     options: {
       name: string;
       isPlayer: boolean;
-      slotIndex: number; // 0..5 for collision group bitmask
+      slotIndex: number; // 0..5 distinct bitmasks; 6+ shared bit + PhysicsHooks
       spawnPos: THREE.Vector3;
       facingYaw: number;
       appearance: FighterAppearance;
       maxHealth?: number;
+      teamId?: number;
+      archetype?: CharacterArchetypeId;
+      moveSpeedMult?: number;
+      staminaRegenMult?: number;
+      balanceResist?: number;
     },
   ) {
     this.id = `ftr_${nextFighterUid++}`;
     this.name = options.name;
     this.isPlayer = options.isPlayer;
+    this.teamId = options.teamId ?? (options.isPlayer ? 0 : 1);
+    this.archetype = options.archetype ?? 'knight';
+    this.appearance = options.appearance;
+    this.moveSpeedMult = options.moveSpeedMult ?? 1.0;
+    this.staminaRegenMult = options.staminaRegenMult ?? 1.0;
+    this.balanceResist = options.balanceResist ?? 1.0;
     this.maxHealth = options.maxHealth ?? 100;
     this.health = this.maxHealth;
     this.smoothedYaw = wrapAngleRad(options.facingYaw);
 
-    const bitShift = Math.min(5, Math.max(0, options.slotIndex));
-    this.collisionBit = CollisionBit.FIGHTER_0 << bitShift;
+    const colCfg = getFighterCollisionConfig(options.slotIndex);
+    this.collisionBit = colCfg.collisionBit;
+    this.useContactHooks = colCfg.useContactHooks;
     const filterMask =
       CollisionBit.ENVIRONMENT |
       CollisionBit.WEAPON |
       ALL_HELD_WEAPONS_MASK |
       CollisionBit.DUMMY |
-      (ALL_FIGHTERS_MASK & ~this.collisionBit);
+      (colCfg.useContactHooks ? ALL_FIGHTERS_MASK : ALL_FIGHTERS_MASK & ~this.collisionBit);
     const groups = makeCollisionGroups(this.collisionBit, filterMask);
 
     const yawQuat = new THREE.Quaternion().setFromAxisAngle(_up, options.facingYaw);
@@ -271,6 +295,9 @@ export class ActiveRagdoll {
           RAPIER.ActiveEvents.COLLISION_EVENTS | RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS,
         )
         .setContactForceEventThreshold(6);
+      if (this.useContactHooks) {
+        colDesc.setActiveHooks(RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS);
+      }
 
       const collider = physics.world.createCollider(colDesc, body);
       physics.registerColliderMeta(collider.handle, {
@@ -504,6 +531,7 @@ export class ActiveRagdoll {
 
   public updatePhysics(dt: number, intent: FighterControlIntent): void {
     if (this.isDead) return;
+    this.survivalTimeSec += dt;
     const stepStartUs = performance.now() * 1000;
     this.diagnostics.advanceStep(dt);
     this.jointCommands.clear();
@@ -530,7 +558,7 @@ export class ActiveRagdoll {
     if (staminaDrain > 0) {
       this.stamina = Math.max(0, this.stamina - staminaDrain * dt);
     } else {
-      this.stamina = Math.min(this.maxStamina, this.stamina + 20 * dt);
+      this.stamina = Math.min(this.maxStamina, this.stamina + 20 * this.staminaRegenMult * dt);
     }
     const staminaRatio = this.stamina / this.maxStamina;
 
@@ -967,9 +995,14 @@ export class ActiveRagdoll {
     const loco = CONTROL_TUNING.locomotion;
     const isInputMoving = moveMag > 0.03;
 
-    // Smooth analog walk-to-run speed curve
+    // Smooth analog walk-to-run speed curve modulated by archetype & equipped gear weight
+    const rSpeed = this.armController.rightWeapon?.spec.moveSpeedMult ?? 1.0;
+    const lSpeed = this.armController.leftWeapon?.spec.moveSpeedMult ?? 1.0;
+    const gearSpeedMult = THREE.MathUtils.clamp(this.moveSpeedMult * rSpeed * lSpeed, 0.8, 1.14);
+
     const baseTopSpeed =
       THREE.MathUtils.lerp(loco.walkSpeed, loco.runSpeed, Math.min(1, moveMag * 1.15)) *
+      gearSpeedMult *
       (0.88 + staminaRatio * 0.12) *
       (intent.arm.defendHeld ? loco.guardSpeedFactor : 1) *
       (intent.arm.weaponManipActive ? loco.precisionWalkFactor : 1);
@@ -1360,8 +1393,8 @@ export class ActiveRagdoll {
     const heelStrikeL = Math.max(0, sL * dirFwd) * Math.max(0, -cL * 0.5 + 0.5);
     const toeOffL = Math.max(0, -sL * dirFwd) * Math.max(0, -cL);
     const desiredFootLPitch =
-      swingLiftL * 0.055 + (heelStrikeL * 0.12 - toeOffL * 0.13) * this.strideBlend;
-    const footLPitch = THREE.MathUtils.clamp(desiredFootLPitch, actualShinLPitch - 0.38, actualShinLPitch + 0.48);
+      swingLiftL * 0.13 + (heelStrikeL * 0.12 - toeOffL * 0.13) * this.strideBlend;
+    const footLPitch = THREE.MathUtils.clamp(desiredFootLPitch, actualShinLPitch - 0.38, actualShinLPitch + 0.42);
     _euler.set(footLPitch, legYawL, 0);
     _thighLQuat.setFromEuler(_euler);
     applyOrientationPDTorque(
@@ -1425,8 +1458,8 @@ export class ActiveRagdoll {
     const heelStrikeR = Math.max(0, sR * dirFwd) * Math.max(0, -cR * 0.5 + 0.5);
     const toeOffR = Math.max(0, -sR * dirFwd) * Math.max(0, -cR);
     const desiredFootRPitch =
-      swingLiftR * 0.055 + (heelStrikeR * 0.12 - toeOffR * 0.13) * this.strideBlend;
-    const footRPitch = THREE.MathUtils.clamp(desiredFootRPitch, actualShinRPitch - 0.38, actualShinRPitch + 0.48);
+      swingLiftR * 0.13 + (heelStrikeR * 0.12 - toeOffR * 0.13) * this.strideBlend;
+    const footRPitch = THREE.MathUtils.clamp(desiredFootRPitch, actualShinRPitch - 0.38, actualShinRPitch + 0.42);
     _euler.set(footRPitch, legYawR, 0);
     _thighRQuat.setFromEuler(_euler);
     applyOrientationPDTorque(
@@ -1444,6 +1477,8 @@ export class ActiveRagdoll {
     return {
       id: this.id,
       name: this.name,
+      teamId: this.teamId,
+      archetype: this.archetype,
       health: Math.ceil(this.health),
       maxHealth: this.maxHealth,
       stamina: Math.round(this.stamina),
@@ -1451,6 +1486,7 @@ export class ActiveRagdoll {
       balance: Math.round(this.balance * 100),
       isKnockedDown: this.isKnockedDown,
       isDead: this.isDead,
+      kills: this.kills,
       rightWeapon: this.armController.rightWeapon?.type ?? null,
       leftWeapon: this.armController.leftWeapon?.type ?? null,
       rightGripStrength: Math.round(this.armController.rightGripStrength),

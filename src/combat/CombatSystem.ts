@@ -212,6 +212,7 @@ export class CombatSystem {
 
       const attacker = fighters.get(weapon.ownerId);
       if (!attacker || attacker.isDead) return;
+      if (attacker.teamId === defender.teamId) return;
 
       const key = this.getCooldownKey(weapon.id, defender.id);
       if (this.isOnCooldown(key, 0.24)) return;
@@ -255,9 +256,10 @@ export class CombatSystem {
       const hitPos = { x: tp.x, y: tp.y, z: tp.z };
 
       const balanceShock =
-        (0.14 + weapon.spec.mass * 0.1) *
-        speedFactor *
-        (weapon.spec.bluntRatio > 0.6 ? 1.45 : 1.0);
+        ((0.14 + weapon.spec.mass * 0.1) *
+          speedFactor *
+          (weapon.spec.bluntRatio > 0.6 ? 1.45 : 1.0)) /
+        Math.max(0.75, defender.balanceResist);
 
       _impulse
         .copy(_v2)
@@ -267,6 +269,11 @@ export class CombatSystem {
       const wasKnocked = defender.isKnockedDown;
       const wasDead = defender.isDead;
       defender.applyDamage(finalDamage, balanceShock, partId, _impulse);
+      attacker.damageDealt += finalDamage;
+      if (!wasDead && defender.isDead) {
+        attacker.kills++;
+        defender.killedBy = attacker.id;
+      }
 
       // Queue physical penetration candidate if blade tip/edge pierced flesh or armor
       this.penetration.queueCandidate(
@@ -413,6 +420,7 @@ export class CombatSystem {
       const attacker = fighters.get(attackerMeta.fighterId!);
       const defender = fighters.get(defenderMeta.fighterId!);
       if (!attacker || !defender || attacker.isDead || defender.isDead) return;
+      if (attacker.teamId === defender.teamId) return;
 
       const handPart = attackerMeta.bodyPart!;
       const isHandUnarmed =
@@ -457,8 +465,13 @@ export class CombatSystem {
 
       const wasKnocked = defender.isKnockedDown;
       const wasDead = defender.isDead;
-      const balanceShock = (0.12 + effectiveMass * 0.04) * speedFactor;
+      const balanceShock = ((0.12 + effectiveMass * 0.04) * speedFactor) / Math.max(0.75, defender.balanceResist);
       defender.applyDamage(dmg, balanceShock, defPart, _impulse);
+      attacker.damageDealt += dmg;
+      if (!wasDead && defender.isDead) {
+        attacker.kills++;
+        defender.killedBy = attacker.id;
+      }
 
       // Equal & opposite recoil impulse onto attacker's striking hand/forearm
       handBody.applyImpulse(

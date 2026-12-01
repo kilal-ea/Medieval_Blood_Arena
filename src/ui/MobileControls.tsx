@@ -8,6 +8,7 @@ interface MobileControlsProps {
   settings: GameSettings;
   isFreeTraining?: boolean;
   isUnarmed?: boolean;
+  isSpectator?: boolean;
   hasRightWeapon?: boolean;
   hasLeftWeapon?: boolean;
 }
@@ -17,6 +18,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   settings,
   isFreeTraining = false,
   isUnarmed = false,
+  isSpectator = false,
   hasRightWeapon = false,
   hasLeftWeapon = false,
 }) => {
@@ -218,6 +220,38 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       }
     }
   };
+
+  if (isSpectator) {
+    return (
+      <div className="fixed inset-0 z-12 pointer-events-none select-none touch-none">
+        <div
+          className="absolute right-4 top-20 bottom-36 w-[55%] rounded-md border border-[#4a3b2c]/40 bg-[#14110f]/10 flex items-end justify-end p-2.5 pointer-events-auto touch-none"
+          onTouchStart={onCamStart}
+          onTouchMove={onCamMove}
+          onTouchEnd={onCamEnd}
+          onTouchCancel={onCamEnd}
+        >
+          <span className="flex items-center gap-1 text-[10px] uppercase tracking-widest text-[#d4c5ab]/70 pointer-events-none">
+            <Eye className="w-3 h-3 text-[#c89b3c]" />
+            Orbit / Look
+          </span>
+        </div>
+
+        <div
+          className="absolute left-4 bottom-32 w-24 h-24 rounded-full border-2 border-[#c89b3c]/60 bg-[#14110f]/75 flex items-center justify-center pointer-events-auto touch-none"
+          onTouchStart={onJoyStart}
+          onTouchMove={onJoyMove}
+          onTouchEnd={onJoyEnd}
+          onTouchCancel={onJoyEnd}
+        >
+          <div
+            className="w-10 h-10 rounded-full bg-[#c89b3c]/90 border border-[#f2e8d5]"
+            style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-15 pointer-events-none select-none touch-none">

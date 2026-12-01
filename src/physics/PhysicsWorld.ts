@@ -22,6 +22,8 @@ export const CollisionBit = {
   HELD_WEAPON_3: 0x1000,
   HELD_WEAPON_4: 0x2000,
   HELD_WEAPON_5: 0x4000,
+  FIGHTER_EXTRA: 0x8000,
+  HELD_WEAPON_EXTRA: 0x8000,
 } as const;
 
 export const ALL_FIGHTERS_MASK =
@@ -30,7 +32,8 @@ export const ALL_FIGHTERS_MASK =
   CollisionBit.FIGHTER_2 |
   CollisionBit.FIGHTER_3 |
   CollisionBit.FIGHTER_4 |
-  CollisionBit.FIGHTER_5;
+  CollisionBit.FIGHTER_5 |
+  CollisionBit.FIGHTER_EXTRA;
 
 export const ALL_HELD_WEAPONS_MASK =
   CollisionBit.HELD_WEAPON_0 |
@@ -38,9 +41,29 @@ export const ALL_HELD_WEAPONS_MASK =
   CollisionBit.HELD_WEAPON_2 |
   CollisionBit.HELD_WEAPON_3 |
   CollisionBit.HELD_WEAPON_4 |
-  CollisionBit.HELD_WEAPON_5;
+  CollisionBit.HELD_WEAPON_5 |
+  CollisionBit.HELD_WEAPON_EXTRA;
+
+export function getFighterCollisionConfig(slotIndex: number): {
+  collisionBit: number;
+  useContactHooks: boolean;
+} {
+  if (slotIndex >= 0 && slotIndex < 6) {
+    return {
+      collisionBit: CollisionBit.FIGHTER_0 << slotIndex,
+      useContactHooks: false,
+    };
+  }
+  return {
+    collisionBit: CollisionBit.FIGHTER_EXTRA,
+    useContactHooks: true,
+  };
+}
 
 export function getHeldWeaponBit(fighterCollisionBit: number): number {
+  if (fighterCollisionBit === CollisionBit.FIGHTER_EXTRA) {
+    return CollisionBit.HELD_WEAPON_EXTRA;
+  }
   const slotRatio = Math.max(1, Math.round(fighterCollisionBit / CollisionBit.FIGHTER_0));
   return (CollisionBit.HELD_WEAPON_0 * slotRatio) & ALL_HELD_WEAPONS_MASK;
 }
@@ -73,6 +96,7 @@ export class PhysicsWorld {
   private colliderMeta = new Map<number, ColliderMetadata>();
   private interpolated = new Map<number, InterpolatedBodyRecord>();
   private controlStepHook: ((dt: number) => void) | null = null;
+  private readonly physicsHooks: RAPIER.PhysicsHooks;
 
   public lastStepDurationMs = 0;
 
@@ -83,6 +107,20 @@ export class PhysicsWorld {
     this.world.timestep = this.fixedDt;
     this.world.numSolverIterations = 10;
     this.eventQueue = new RAPIER.EventQueue(true);
+    this.physicsHooks = {
+      filterContactPair: (collider1: number, collider2: number): number | null => {
+        const m1 = this.colliderMeta.get(collider1);
+        const m2 = this.colliderMeta.get(collider2);
+        if (m1?.fighterId && m1.fighterId === m2?.fighterId) {
+          return null;
+        }
+        if (m1?.weaponId && m1.weaponId === m2?.weaponId) {
+          return null;
+        }
+        return RAPIER.SolverFlags.COMPUTE_IMPULSE;
+      },
+      filterIntersectionPair: (): boolean => true,
+    };
   }
 
   configure(hz: 60 | 90, substeps: 1 | 2, solverIterations: number): void {
@@ -178,7 +216,7 @@ export class PhysicsWorld {
       for (let s = 0; s < this.maxSubsteps; s++) {
         onFixedStep(subDt);
         this.controlStepHook?.(subDt);
-        this.world.step(this.eventQueue);
+        this.world.step(this.eventQueue, this.physicsHooks);
         onPostPhysicsStep(subDt);
       }
 
