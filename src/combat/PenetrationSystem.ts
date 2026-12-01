@@ -120,14 +120,15 @@ export class PenetrationSystem {
     const edgeAlign = Math.abs(_relDir.dot(weapon.edgeWorldDir));
 
     const matThrustScale =
-      material === 'straw' ? 0.65 : material === 'flesh' ? 0.88 : material === 'wood' ? 1.08 : 1.75;
+      material === 'straw' ? 0.62 : material === 'flesh' ? 0.88 : material === 'wood' ? 1.08 : 1.75;
     const matCutScale =
       material === 'straw' ? 0.62 : material === 'flesh' ? 0.86 : material === 'wood' ? 1.08 : 9.9;
     const thrustThreshold = pen.minThrustSpeed * matThrustScale;
     const cutThreshold = pen.minCutSpeed * matCutScale;
+    const minThrustAlign = material === 'straw' ? 0.33 : 0.36;
 
     const canDoThrust =
-      pen.canThrust && thrustAlign >= 0.36 && speed >= thrustThreshold;
+      pen.canThrust && thrustAlign >= minThrustAlign && speed >= thrustThreshold;
     const canDoCut =
       pen.canCut && material !== 'armor' && edgeAlign >= 0.44 && speed >= cutThreshold;
 

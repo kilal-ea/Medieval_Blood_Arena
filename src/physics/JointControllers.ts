@@ -571,8 +571,29 @@ export function applyRevoluteHingePD(
 
   childBody.principalInertia(_childInertia);
   parentBody.principalInertia(_parentInertia);
-  const ic = Math.max(0.001, (_childInertia.x + _childInertia.y + _childInertia.z) / 3);
-  const ip = Math.max(0.005, (_parentInertia.x + _parentInertia.y + _parentInertia.z) / 3);
+  const cpf = childBody.principalInertiaLocalFrame();
+  _pLocalFrameChild.set(cpf.x, cpf.y, cpf.z, cpf.w);
+  _pWorldFrameChild.copy(_childQuat).multiply(_pLocalFrameChild);
+  _pLocalFrameParent.copy(_pWorldFrameChild).invert();
+  _localVec.copy(_worldAxis).applyQuaternion(_pLocalFrameParent);
+  const ic = Math.max(
+    0.001,
+    _childInertia.x * _localVec.x * _localVec.x +
+      _childInertia.y * _localVec.y * _localVec.y +
+      _childInertia.z * _localVec.z * _localVec.z,
+  );
+
+  const ppf = parentBody.principalInertiaLocalFrame();
+  _pLocalFrameParent.set(ppf.x, ppf.y, ppf.z, ppf.w);
+  _pWorldFrameParent.copy(_parentQuat).multiply(_pLocalFrameParent);
+  _pLocalFrameParent.copy(_pWorldFrameParent).invert();
+  _localVec.copy(_worldAxis).applyQuaternion(_pLocalFrameParent);
+  const ip = Math.max(
+    0.005,
+    _parentInertia.x * _localVec.x * _localVec.x +
+      _parentInertia.y * _localVec.y * _localVec.y +
+      _parentInertia.z * _localVec.z * _localVec.z,
+  );
   const effI = (ic * ip) / (ic + ip);
 
   const safeKd = Math.min(kd * scale, (0.72 * effI) / dt);
@@ -581,11 +602,13 @@ export function applyRevoluteHingePD(
   const clampedTarget = THREE.MathUtils.clamp(targetAngleRad, minAngleRad, maxAngleRad);
   let tau = safeKp * (clampedTarget - currentAngle) - safeKd * omegaRel + feedforwardTorqueScalar;
 
-  // Soft anatomical hinge limit wall
+  // Soft anatomical hinge limit wall (bounded by effI/dt for discrete stability)
+  const safeLimKp = Math.min(110, (0.82 * effI) / (dt * dt));
+  const safeLimKd = Math.min(4.5, (0.72 * effI) / dt);
   if (currentAngle > maxAngleRad) {
-    tau -= 110 * (currentAngle - maxAngleRad) + 4.5 * Math.max(0, omegaRel);
+    tau -= safeLimKp * (currentAngle - maxAngleRad) + safeLimKd * Math.max(0, omegaRel);
   } else if (currentAngle < minAngleRad) {
-    tau -= 110 * (currentAngle - minAngleRad) + 4.5 * Math.min(0, omegaRel);
+    tau -= safeLimKp * (currentAngle - minAngleRad) + safeLimKd * Math.min(0, omegaRel);
   }
 
   let cap = maxTorque * scale;

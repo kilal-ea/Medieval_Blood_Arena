@@ -59,6 +59,8 @@ export interface GaitArmContext {
   walkPhase: number;
   strideBlend: number;
   moveSpeedRatio: number;
+  idleBreath?: number;
+  recoveryBrace?: number;
 }
 
 export interface ArmSegments {
@@ -1118,21 +1120,24 @@ export class ArmHandController {
       const manipDirLen = Math.max(1e-4, Math.hypot(manipDirX, manipDirY, manipDirZ));
       const sDirLen = Math.hypot(stanceDirX, stanceDirY, stanceDirZ);
 
-      // Subtle natural walking arm sway ONLY while resting in neutral; yields strictly to player input
-      let walkSwayY = 0;
+      // Subtle contralateral walking arm sway (right arm swings forward when left leg advances)
+      // plus subtle idle breathing; yields strictly to player manipulation input
+      let walkSwayY = (gait?.idleBreath ?? 0) * 0.005 * (1 - manipBlend);
       let walkSwayZ = 0;
-      let walkPitchSway = 0;
+      let walkPitchSway = (gait?.idleBreath ?? 0) * 0.014 * (1 - manipBlend);
       if (gait && gait.strideBlend > 0.02 && !input.defendHeld) {
         const walkYield = (1 - manipBlend) * gait.strideBlend;
-        walkSwayZ = -Math.sin(gait.walkPhase) * 0.048 * walkYield;
-        walkSwayY = -Math.abs(Math.sin(gait.walkPhase)) * 0.014 * walkYield;
-        walkPitchSway = -Math.sin(gait.walkPhase) * 0.055 * walkYield;
+        const contraR = Math.sin(gait.walkPhase);
+        walkSwayZ = contraR * (0.056 + 0.022 * gait.moveSpeedRatio) * walkYield;
+        walkSwayY += -Math.abs(contraR) * 0.015 * walkYield;
+        walkPitchSway += contraR * 0.065 * walkYield;
       }
 
+      const braceR = (gait?.recoveryBrace ?? 0) * (1 - manipBlend);
       _rawLocalPos.set(
-        THREE.MathUtils.lerp(stancePosX, manipPosX, manipBlend),
-        THREE.MathUtils.lerp(stancePosY, manipPosY, manipBlend) + walkSwayY,
-        THREE.MathUtils.lerp(stancePosZ, manipPosZ, manipBlend) + walkSwayZ,
+        THREE.MathUtils.lerp(stancePosX, manipPosX, manipBlend) + braceR * 0.05,
+        THREE.MathUtils.lerp(stancePosY, manipPosY, manipBlend) + walkSwayY - braceR * 0.24,
+        THREE.MathUtils.lerp(stancePosZ, manipPosZ, manipBlend) + walkSwayZ + braceR * 0.06,
       );
       enforceTorsoClearance(_rawLocalPos, 1);
 
@@ -1495,14 +1500,16 @@ export class ArmHandController {
     let lowFactorL = 0;
     let crossBlendL = 0;
 
+    const contraL = gait ? -Math.sin(gait.walkPhase) : 0; // Left arm swings forward when right leg advances
     const strideZ =
       gait && gait.strideBlend > 0.02
-        ? Math.sin(gait.walkPhase) * (hasShield ? 0.02 : 0.092) * gait.strideBlend
+        ? contraL * (hasShield ? 0.022 : 0.098 + 0.026 * gait.moveSpeedRatio) * gait.strideBlend
         : 0;
     const strideY =
-      gait && gait.strideBlend > 0.02
-        ? -Math.abs(Math.cos(gait.walkPhase)) * (hasShield ? 0.01 : 0.02) * gait.strideBlend
-        : 0;
+      (gait?.idleBreath ?? 0) * 0.005 +
+      (gait && gait.strideBlend > 0.02
+        ? -Math.abs(Math.cos(gait.walkPhase)) * (hasShield ? 0.01 : 0.022) * gait.strideBlend
+        : 0);
     const swingCounterZ = !hasShield && !isUnarmedLeftFree ? -THREE.MathUtils.clamp(input.swingX, -1, 1) * 0.095 : 0;
 
     if (leftThrust && !hasShield) {
@@ -1639,14 +1646,15 @@ export class ArmHandController {
       );
       edgeRoll = lerpAngleRad(oh.roll, oh.roll + lRoll + lx * 0.22 - rawRearL * 0.24, leftManipBlend);
     } else {
-      // Neutral offhand stance + walking gait arm sway (preserved cleanly when not actively manipulating)
+      // Neutral offhand stance + contralateral walking gait arm sway + recovery brace
       const oh = wp.combatStances.offhandReady;
+      const braceL = gait?.recoveryBrace ?? 0;
       _rawLocalPos.set(
-        oh.pos[0] - Math.abs(strideZ) * 0.15,
-        oh.pos[1] + input.aimPitch * 0.12 + strideY,
-        oh.pos[2] + strideZ + swingCounterZ,
+        oh.pos[0] - Math.abs(strideZ) * 0.15 - braceL * 0.05,
+        oh.pos[1] + input.aimPitch * 0.12 + strideY - braceL * 0.24,
+        oh.pos[2] + strideZ + swingCounterZ + braceL * 0.06,
       );
-      _rawLocalDir.set(oh.dir[0], oh.dir[1] - strideZ * 0.9, oh.dir[2]);
+      _rawLocalDir.set(oh.dir[0], oh.dir[1] - strideZ * 0.9 - braceL * 0.45, oh.dir[2]);
       edgeRoll = oh.roll;
     }
 
